@@ -42,9 +42,9 @@ int main(int argc, char **argv)
     }
 #endif
 
-    QApplication::setOrganizationDomain("fedoraproject.org");
-    QApplication::setOrganizationName("fedoraproject.org");
-    QApplication::setApplicationName("MediaWriter");
+    QApplication::setOrganizationDomain("mcos");
+    QApplication::setOrganizationName("MC OS");
+    QApplication::setApplicationName("MCOS-MediaWriter");
 
     QApplication app(argc, argv);
     app.styleHints()->setTabFocusBehavior(Qt::TabFocusAllControls);
@@ -62,7 +62,7 @@ int main(int argc, char **argv)
         app.installTranslator(&translator);
     }
 
-    QGuiApplication::setDesktopFileName("org.fedoraproject.MediaWriter");
+    QGuiApplication::setDesktopFileName("mcos-mediawriter");
     QGuiApplication::setWindowIcon(QIcon::fromTheme("org.fedoraproject.MediaWriter"));
 
     mDebug() << "Injecting QML context properties";

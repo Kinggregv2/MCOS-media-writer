@@ -4,7 +4,7 @@ if(APPLE)
     set(CMAKE_OSX_DEPLOYMENT_TARGET "13.0" CACHE STRING "Minimum OS X deployment version")
 endif()
 
-project(MediaWriter)
+project(MCOS-MediaWriter)
 
 set(MEDIAWRITER_MAJOR_VERSION "5")
 set(MEDIAWRITER_MINOR_VERSION "3")
@@ -34,7 +34,7 @@ endif()
 
 if (UNIX AND NOT APPLE)
     # FIXME: this is not ideal
-    add_definitions(-DLIBEXECDIR="${CMAKE_INSTALL_FULL_LIBEXECDIR}/mediawriter")
+    add_definitions(-DLIBEXECDIR="${CMAKE_INSTALL_FULL_LIBEXECDIR}/mcos-mediawriter")
 endif()
 
 find_package(Qt6 ${QT_MIN_VERSION} CONFIG REQUIRED Core DBus Gui Network Svg Qml Quick QuickControls2 Widgets)

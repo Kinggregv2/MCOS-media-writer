@@ -20,11 +20,11 @@ XPStyle on
 #!define VERSIONMINOR
 #!define VERSIONBUILD
 
-!define APPNAME           "Fedora Media Writer"
+!define APPNAME           "MC OS Media Writer"
 !define /date CURRENTYEAR "%Y"
-!define COMPANYNAME       "Fedora Project"
+!define COMPANYNAME       "MC OS"
 !define COPYRIGHT         "${COMPANYNAME} ${CURRENTYEAR}"
-!define DESCRIPTION       "Tool to write Fedora images to flash drives"
+!define DESCRIPTION       "Puts MC OS on a USB drive"
 !define SHORTVERSION      "${VERSIONMAJOR}.${VERSIONMINOR}.${VERSIONBUILD}"
 !define FULLVERSION       "${VERSIONMAJOR}.${VERSIONMINOR}.${VERSIONBUILD}.0"
 
@@ -41,9 +41,9 @@ Caption "${APPNAME} ${SHORTVERSION}"
 # These will be displayed by the "Click here for support information" link in "Add/Remove Programs"
 # It is possible to use "mailto:" links in here to open the email client
 
-!define HELPURL   "https://github.com/FedoraQt/MediaWriter" # "Support Information" link
-!define UPDATEURL "https://getfedora.org"                   # "Product Updates" link
-!define ABOUTURL  "https://getfedora.org"                   # "Publisher" link
+!define HELPURL   "https://github.com/Kinggregv2/MCOS-MediaWriter" # "Support Information" link
+!define UPDATEURL "https://github.com/Kinggregv2/MCOS-MediaWriter/releases"                   # "Product Updates" link
+!define ABOUTURL  "https://github.com/Kinggregv2/MCOS"                   # "Publisher" link
 
 # This is the size (in kB) of all the files copied into "Program Files"
 #!define INSTALLSIZE

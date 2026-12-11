@@ -1,0 +1,20 @@
+# Built by .github/workflows/mcos-build.yml (makepkg, with the source folder in $MCOS_SRC)
+pkgname=mcos-mediawriter
+pkgver=${MCOS_VERSION:-5.3.50}
+pkgrel=1
+pkgdesc="Puts MC OS on a USB drive (based on Fedora Media Writer)"
+arch=('x86_64')
+url="https://github.com/Kinggregv2/MCOS-media-writer"
+license=('GPL-2.0-or-later' 'LGPL-2.0-or-later')
+depends=('qt6-base' 'qt6-declarative' 'qt6-svg' 'xz' 'udisks2' 'polkit')
+makedepends=('cmake')
+
+build() {
+    cmake -S "$MCOS_SRC" -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr \
+          -DCMAKE_INSTALL_LIBEXECDIR=lib
+    cmake --build build --parallel
+}
+
+package() {
+    DESTDIR="$pkgdir" cmake --install build
+}

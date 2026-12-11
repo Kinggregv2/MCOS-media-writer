@@ -97,12 +97,21 @@ if (APPLE)
 endif()
 
 
+if (UNIX AND NOT APPLE)
+    # MC OS: its own names, so it can be installed next to Fedora Media Writer
+    set_target_properties(mediawriter PROPERTIES OUTPUT_NAME mcos-mediawriter)
+endif()
+
 install(TARGETS mediawriter
     DESTINATION ${CMAKE_INSTALL_FULL_BINDIR}
 )
 
 if (UNIX AND NOT APPLE)
-    install(DIRECTORY data/icons/hicolor/ DESTINATION ${CMAKE_INSTALL_FULL_DATADIR}/icons/hicolor)
-    install(FILES data/org.fedoraproject.MediaWriter.desktop DESTINATION ${CMAKE_INSTALL_FULL_DATADIR}/applications)
-    install(FILES data/org.fedoraproject.MediaWriter.metainfo.xml DESTINATION ${CMAKE_INSTALL_FULL_DATADIR}/metainfo)
+    foreach(size 16x16 22x22 24x24 32x32 48x48 64x64 128x128 256x256 512x512)
+        if (EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/data/icons/hicolor/${size}/apps/org.fedoraproject.MediaWriter.png)
+            install(FILES data/icons/hicolor/${size}/apps/org.fedoraproject.MediaWriter.png
+                DESTINATION ${CMAKE_INSTALL_FULL_DATADIR}/icons/hicolor/${size}/apps RENAME mcos-mediawriter.png)
+        endif()
+    endforeach()
+    install(FILES data/mcos-mediawriter.desktop DESTINATION ${CMAKE_INSTALL_FULL_DATADIR}/applications)
 endif()

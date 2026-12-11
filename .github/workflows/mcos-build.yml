@@ -1,0 +1,155 @@
+# MC OS Media Writer: builds for Windows, Fedora, Arch and Debian on every push;
+# a version tag (like v5.3.50) publishes them all as a GitHub release.
+name: MC OS build
+
+on:
+  push:
+    branches: ['**']
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  QT_VERSION: '6.10.2'
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+      - id: v
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then v=${GITHUB_REF_NAME#v}; else
+            v=$(sed -n 's/^set(MEDIAWRITER_\(MAJOR\|MINOR\|MICRO\)_VERSION "\([0-9]*\)")/\2/p' CMakeLists.txt | paste -sd.)
+          fi
+          echo "version=${v//-/.}" >> "$GITHUB_OUTPUT"
+
+  fedora:
+    needs: version
+    runs-on: ubuntu-latest
+    container: registry.fedoraproject.org/fedora:latest
+    steps:
+      - uses: actions/checkout@v6
+      - run: |
+          dnf -y install rpm-build gcc-c++ cmake make qt6-qtbase-devel qt6-qtdeclarative-devel qt6-qtsvg-devel xz-devel git
+          rpmbuild -bb --define "_topdir $PWD/rpmbuild" --define "mcosversion ${{ needs.version.outputs.version }}" \
+            --define "srcdir $PWD" dist/mcos/mcos-mediawriter.spec
+          mkdir -p out && cp rpmbuild/RPMS/*/*.rpm out/
+      - uses: actions/upload-artifact@v6
+        with: { name: fedora, path: out/* }
+
+  arch:
+    needs: version
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    steps:
+      - uses: actions/checkout@v6
+      - run: |
+          pacman -Syu --noconfirm --needed base-devel cmake qt6-base qt6-declarative qt6-svg xz udisks2 polkit git
+          useradd -m builder
+          chown -R builder "$PWD"
+          sudo -u builder env MCOS_SRC="$PWD" MCOS_VERSION="${{ needs.version.outputs.version }}" \
+            bash -c 'cd dist/mcos && makepkg --nodeps --noconfirm'
+          mkdir -p out && cp dist/mcos/*.pkg.tar.zst out/
+      - uses: actions/upload-artifact@v6
+        with: { name: arch, path: out/* }
+
+  debian:
+    needs: version
+    runs-on: ubuntu-latest
+    container: debian:testing
+    steps:
+      - uses: actions/checkout@v6
+      - run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends g++ cmake make \
+            qt6-base-dev qt6-declarative-dev qt6-svg-dev liblzma-dev dpkg-dev git ca-certificates
+          dist/mcos/build-deb.sh "${{ needs.version.outputs.version }}" out
+      - uses: actions/upload-artifact@v6
+        with: { name: debian, path: out/* }
+
+  windows:
+    needs: version
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Install tools
+        shell: bash
+        run: choco install nsis dos2unix cmake -y
+
+      - name: Install Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          arch: win64_msvc2022_64
+          cache: true
+
+      - name: Build xz-utils
+        shell: bash
+        run: |
+          eval "$(./dist/win/make-vs2022-env.bat x64)"
+          git clone -q https://github.com/tukaani-project/xz.git
+          cd xz && git checkout -q v5.4.5
+          sed -i 's/#include "config.h"//' src/common/common_w32res.rc
+          sed -i 's/PACKAGE_NAME/"liblzma"/' src/common/common_w32res.rc
+          sed -i 's/PACKAGE_URL/"https:\/\/tukaani.org\/xz\/"/' src/common/common_w32res.rc
+          mkdir build && cd build
+          "/c/Program Files/CMake/bin/cmake.exe" .. -GNinja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$QT_ROOT_DIR" -DBUILD_SHARED_LIBS=ON
+          "/c/Program Files/CMake/bin/cmake.exe" --build . --config Release
+          "/c/Program Files/CMake/bin/cmake.exe" --install . --config Release
+
+      - name: Build
+        shell: bash
+        run: |
+          eval "$(./dist/win/make-vs2022-env.bat x64)"
+          mkdir build && cd build
+          export CMAKE_PREFIX_PATH="$QT_ROOT_DIR"/lib/cmake
+          "/c/Program Files/CMake/bin/cmake.exe" .. -GNinja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$QT_ROOT_DIR"
+          "/c/Program Files/CMake/bin/cmake.exe" --build . --config Release
+
+      - name: Bundle Qt
+        shell: bash
+        run: |
+          mkdir -p build/app/release && cd build/app/release
+          mv ../../src/app/helper.exe ../../src/app/mediawriter.exe .
+          cp "$QT_ROOT_DIR"/bin/liblzma.dll .
+          "$QT_ROOT_DIR"/bin/windeployqt.exe mediawriter.exe helper.exe liblzma.dll --qmldir ../../.. --compiler-runtime --release
+          find . -type d -not -path '*/\.*' | sed 's/^\.\///g' | sed 's@\/@\\@g' | grep -v "^.$" > uninstall.log
+          find . -type f -not -path '*/\.*' | sed 's/^\.\///g' | sed 's@\/@\\@g' | sort >> uninstall.log
+
+      - name: Installer
+        shell: bash
+        run: |
+          v="${{ needs.version.outputs.version }}"
+          IFS=. read -r major minor build _ <<< "$v"
+          size=$(du -k -d0 build/app/release | cut -f1)
+          n=dist/win/mediawriter_native.tmp.nsi
+          cp dist/win/mediawriter_native.nsi $n
+          sed -i "s/#!define VERSIONMAJOR/!define VERSIONMAJOR ${major:-0}/; s/#!define VERSIONMINOR/!define VERSIONMINOR ${minor:-0}/; s/#!define VERSIONBUILD/!define VERSIONBUILD ${build:-0}/; s/#!define INSTALLSIZE/!define INSTALLSIZE $size/" $n
+          unix2dos < LICENSE.GPL-2 > build/app/release/LICENSE.GPL-2.txt
+          unix2dos < LICENSE.LGPL-2 > build/app/release/LICENSE.LGPL-2.txt
+          printf 'LICENSE.GPL-2.txt\nLICENSE.LGPL-2.txt\n' >> build/app/release/uninstall.log
+          mkdir -p dist/win/plugins
+          curl -sL -o NScurl.zip "https://github.com/negrutiu/nsis-nscurl/releases/download/v25.11.11.274/NScurl.zip"
+          unzip -qo NScurl.zip -d NScurl_temp && cp NScurl_temp/Plugins/x86-unicode/NScurl.dll dist/win/plugins/
+          "/c/Program Files (x86)/NSIS/makensis.exe" -DCERTPATH="" -DCERTPASS="" -DVCREDIST_ARCH=x64 $n
+          mkdir -p out && mv dist/win/FMW-setup.exe "out/MCOS-MediaWriter-windows-x64-$v.exe"
+
+      - uses: actions/upload-artifact@v6
+        with: { name: windows, path: out/* }
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [fedora, arch, debian, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v6
+        with: { path: out, merge-multiple: true }
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" out/* -R "$GITHUB_REPOSITORY" --title "MC OS Media Writer ${GITHUB_REF_NAME#v}" --generate-notes

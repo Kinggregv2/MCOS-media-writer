@@ -84,7 +84,10 @@ QString DownloadManager::downloadFile(DownloadReceiver *receiver, const QUrl &ur
     connect(m_current, &QObject::destroyed, [&]() {
         m_current = nullptr;
     });
-    fetchPageAsync(this, "https://mirrors.fedoraproject.org/mirrorlist?path=" + url.path());
+    if (url.host() == "download.fedoraproject.org")
+        fetchPageAsync(this, "https://mirrors.fedoraproject.org/mirrorlist?path=" + url.path());
+    else
+        onStringDownloaded(QString()); // MC OS: no mirrors, download from the link itself
 
     return bareFileName + ".part";
 }

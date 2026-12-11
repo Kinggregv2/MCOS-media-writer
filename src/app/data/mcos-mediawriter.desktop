@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=MC OS Media Writer
+Comment=Put MC OS on a USB drive
+Icon=mcos-mediawriter
+Exec=mcos-mediawriter
+Terminal=false
+Categories=System;
+Keywords=usb;iso;bootable;MC OS;

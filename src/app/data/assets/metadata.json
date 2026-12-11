@@ -4,7 +4,7 @@
     "category": "product",
     "name": "MC OS",
     "summary": "Linux for Minecraft players and gamers, set up and ready to play.",
-    "icon": "qrc:/logos/kde",
+    "icon": "qrc:/logos/mcos",
     "screenshots": [],
     "description": [
       "<p>",

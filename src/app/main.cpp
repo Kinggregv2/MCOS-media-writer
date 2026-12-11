@@ -63,7 +63,7 @@ int main(int argc, char **argv)
     }
 
     QGuiApplication::setDesktopFileName("mcos-mediawriter");
-    QGuiApplication::setWindowIcon(QIcon::fromTheme("org.fedoraproject.MediaWriter"));
+    QGuiApplication::setWindowIcon(QIcon::fromTheme("mcos-mediawriter", QIcon(":/logos/mcos-icon")));
 
     mDebug() << "Injecting QML context properties";
     QQmlApplicationEngine engine;

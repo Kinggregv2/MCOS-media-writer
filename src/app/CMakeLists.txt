@@ -108,9 +108,9 @@ install(TARGETS mediawriter
 
 if (UNIX AND NOT APPLE)
     foreach(size 16x16 22x22 24x24 32x32 48x48 64x64 128x128 256x256 512x512)
-        if (EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/data/icons/hicolor/${size}/apps/org.fedoraproject.MediaWriter.png)
-            install(FILES data/icons/hicolor/${size}/apps/org.fedoraproject.MediaWriter.png
-                DESTINATION ${CMAKE_INSTALL_FULL_DATADIR}/icons/hicolor/${size}/apps RENAME mcos-mediawriter.png)
+        if (EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/data/icons/hicolor/${size}/apps/mcos-mediawriter.png)
+            install(FILES data/icons/hicolor/${size}/apps/mcos-mediawriter.png
+                DESTINATION ${CMAKE_INSTALL_FULL_DATADIR}/icons/hicolor/${size}/apps)
         endif()
     endforeach()
     install(FILES data/mcos-mediawriter.desktop DESTINATION ${CMAKE_INSTALL_FULL_DATADIR}/applications)

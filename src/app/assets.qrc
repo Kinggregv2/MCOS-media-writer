@@ -6,6 +6,9 @@
         <file alias="iot64">data/assets/logos/png/64x64/iot-logo_color.png</file>
         <file alias="server64">data/assets/logos/png/64x64/server-logo_color.png</file>
         <file alias="cinnamon64">data/assets/logos/png/64x64/cinnamon_icon_grey_pattern.png</file>
+        <file alias="mcos64">data/assets/logos/mcos/mcos-64.png</file>
+        <file alias="mcos-icon">data/icons/hicolor/256x256/apps/mcos-mediawriter.png</file>
+        <file alias="mcos">data/assets/logos/mcos/mcos-256.png</file>
         <file alias="kde64">data/assets/logos/png/64x64/kde_icon_grey_pattern.png</file>
         <file alias="lxde64">data/assets/logos/png/64x64/lxde_icon_grey_pattern.png</file>
         <file alias="lxqt64">data/assets/logos/png/64x64/lxqt_icon_grey_pattern.png</file>

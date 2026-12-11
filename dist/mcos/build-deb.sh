@@ -1,7 +1,7 @@
 #!/bin/bash
 # Builds the .deb (Debian/Ubuntu) in a Debian container: dist/mcos/build-deb.sh VERSION OUTDIR
 set -euo pipefail
-version=$1; out=$2
+version=$1; out=$(realpath -m "$2")
 src=$(cd "$(dirname "$0")/../.." && pwd)
 cmake -S "$src" -B /tmp/build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr \
       -DCMAKE_INSTALL_LIBEXECDIR=libexec

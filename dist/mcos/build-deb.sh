@@ -11,8 +11,8 @@ rm -rf "$pkg"
 DESTDIR="$pkg" cmake --install /tmp/build
 # the libraries it links to, as Debian package names
 mkdir -p /tmp/shlibs/debian && cd /tmp/shlibs
-printf 'Source: mcos-mediawriter\n\nPackage: mcos-mediawriter\n' > debian/control
-libs=$(dpkg-shlibdeps -O "$pkg/usr/bin/mcos-mediawriter" "$pkg/usr/libexec/mcos-mediawriter/helper" 2>/dev/null |
+printf 'Source: mcos-mediawriter\n\nPackage: mcos-mediawriter\nArchitecture: amd64\n' > debian/control
+libs=$(dpkg-shlibdeps -O "$pkg/usr/bin/mcos-mediawriter" "$pkg/usr/libexec/mcos-mediawriter/helper" |
        sed -n 's/^shlibs:Depends=//p')
 mkdir -p "$pkg/DEBIAN"
 cat > "$pkg/DEBIAN/control" <<CONTROL

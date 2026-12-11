@@ -136,7 +136,7 @@ jobs:
           printf 'LICENSE.GPL-2.txt\nLICENSE.LGPL-2.txt\n' >> build/app/release/uninstall.log
           mkdir -p dist/win/plugins
           curl -sL -o NScurl.zip "https://github.com/negrutiu/nsis-nscurl/releases/download/v25.11.11.274/NScurl.zip"
-          unzip -qo NScurl.zip -d NScurl_temp && cp NScurl_temp/Plugins/x86-unicode/NScurl.dll dist/win/plugins/
+          7z x -y -oNScurl_temp NScurl.zip >/dev/null && cp NScurl_temp/Plugins/x86-unicode/NScurl.dll dist/win/plugins/
           "/c/Program Files (x86)/NSIS/makensis.exe" -DCERTPATH="" -DCERTPASS="" -DVCREDIST_ARCH=x64 $n
           mkdir -p out && mv dist/win/FMW-setup.exe "out/MCOS-MediaWriter-windows-x64-$v.exe"
 

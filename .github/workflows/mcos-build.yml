@@ -1,4 +1,5 @@
-# MC OS Media Writer: builds for Windows, Fedora, Arch and Debian on every push;
+# MC OS Media Writer: builds for Windows, Fedora, Arch and Debian on every push, for
+# Intel/AMD (x86_64) and ARM (aarch64) computers;
 # a version tag (like v5.3.50) publishes them all as a GitHub release.
 name: MC OS build
 
@@ -30,7 +31,14 @@ jobs:
 
   fedora:
     needs: version
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-latest
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
     container: registry.fedoraproject.org/fedora:latest
     steps:
       - uses: actions/checkout@v6
@@ -40,7 +48,7 @@ jobs:
             --define "srcdir $PWD" dist/mcos/mcos-mediawriter.spec
           mkdir -p out && cp rpmbuild/RPMS/*/*.rpm out/
       - uses: actions/upload-artifact@v6
-        with: { name: fedora, path: out/* }
+        with: { name: 'fedora-${{ matrix.arch }}', path: out/* }
 
   arch:
     needs: version
@@ -58,9 +66,34 @@ jobs:
       - uses: actions/upload-artifact@v6
         with: { name: arch, path: out/* }
 
+  # Arch Linux ARM: same steps as the Arch package, in Arch Linux ARM's own system
+  arch-arm:
+    needs: version
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v6
+      - run: |
+          mkdir -p out
+          dist/mcos/arch-arm.sh '
+            pacman -S --noconfirm --needed cmake qt6-base qt6-declarative qt6-svg xz udisks2 polkit git
+            useradd -m builder
+            cp -r /src /tmp/src && chown -R builder /tmp/src
+            su builder -c "cd /tmp/src/dist/mcos && MCOS_SRC=/tmp/src \
+                MCOS_VERSION=${{ needs.version.outputs.version }} makepkg --nodeps --noconfirm"
+            cp /tmp/src/dist/mcos/*.pkg.tar.zst out/'
+      - uses: actions/upload-artifact@v6
+        with: { name: arch-aarch64, path: out/* }
+
   debian:
     needs: version
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-latest
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
     container: debian:testing
     steps:
       - uses: actions/checkout@v6
@@ -70,11 +103,22 @@ jobs:
             qt6-base-dev qt6-declarative-dev qt6-svg-dev liblzma-dev dpkg-dev git ca-certificates
           dist/mcos/build-deb.sh "${{ needs.version.outputs.version }}" out
       - uses: actions/upload-artifact@v6
-        with: { name: debian, path: out/* }
+        with: { name: 'debian-${{ matrix.arch }}', path: out/* }
 
   windows:
     needs: version
-    runs-on: windows-2022
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      matrix:
+        include:
+          - arch: x64
+            runner: windows-2022
+            qt_host: windows
+            qt_arch: win64_msvc2022_64
+          - arch: arm64
+            runner: windows-11-arm
+            qt_host: windows_arm64
+            qt_arch: win64_msvc2022_arm64
     steps:
       - uses: actions/checkout@v6
 
@@ -86,13 +130,14 @@ jobs:
         uses: jurplel/install-qt-action@v4
         with:
           version: ${{ env.QT_VERSION }}
-          arch: win64_msvc2022_64
+          host: ${{ matrix.qt_host }}
+          arch: ${{ matrix.qt_arch }}
           cache: true
 
       - name: Build xz-utils
         shell: bash
         run: |
-          eval "$(./dist/win/make-vs2022-env.bat x64)"
+          eval "$(./dist/win/make-vs2022-env.bat ${{ matrix.arch }})"
           git clone -q https://github.com/tukaani-project/xz.git
           cd xz && git checkout -q v5.4.5
           sed -i 's/#include "config.h"//' src/common/common_w32res.rc
@@ -106,7 +151,7 @@ jobs:
       - name: Build
         shell: bash
         run: |
-          eval "$(./dist/win/make-vs2022-env.bat x64)"
+          eval "$(./dist/win/make-vs2022-env.bat ${{ matrix.arch }})"
           mkdir build && cd build
           export CMAKE_PREFIX_PATH="$QT_ROOT_DIR"/lib/cmake
           "/c/Program Files/CMake/bin/cmake.exe" .. -GNinja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$QT_ROOT_DIR"
@@ -137,15 +182,15 @@ jobs:
           mkdir -p dist/win/plugins
           curl -sL -o NScurl.zip "https://github.com/negrutiu/nsis-nscurl/releases/download/v25.11.11.274/NScurl.zip"
           7z x -y -oNScurl_temp NScurl.zip >/dev/null && cp NScurl_temp/Plugins/x86-unicode/NScurl.dll dist/win/plugins/
-          "/c/Program Files (x86)/NSIS/makensis.exe" -DCERTPATH="" -DCERTPASS="" -DVCREDIST_ARCH=x64 $n
-          mkdir -p out && mv dist/win/FMW-setup.exe "out/MCOS-MediaWriter-windows-x64-$v.exe"
+          "/c/Program Files (x86)/NSIS/makensis.exe" -DCERTPATH="" -DCERTPASS="" -DVCREDIST_ARCH=${{ matrix.arch }} $n
+          mkdir -p out && mv dist/win/FMW-setup.exe "out/MCOS-MediaWriter-windows-${{ matrix.arch }}-$v.exe"
 
       - uses: actions/upload-artifact@v6
-        with: { name: windows, path: out/* }
+        with: { name: 'windows-${{ matrix.arch }}', path: out/* }
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [fedora, arch, debian, windows]
+    needs: [fedora, arch, arch-arm, debian, windows]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v6

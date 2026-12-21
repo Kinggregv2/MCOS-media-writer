@@ -7,9 +7,12 @@ if "%VCARCH%"=="" set VCARCH=x64
 
 set VCVARSALL=
 
+set VCNEED=-requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64
+if "%VCARCH%"=="arm64" set VCNEED=-requires Microsoft.VisualStudio.Component.VC.Tools.ARM64
+
 set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
 if exist "%VSWHERE%" (
-    for /f "usebackq delims=" %%i in (`"%VSWHERE%" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do (
+    for /f "usebackq delims=" %%i in (`"%VSWHERE%" -latest -products * %VCNEED% -property installationPath`) do (
         if not defined VCVARSALL if exist "%%i\VC\Auxiliary\Build\vcvarsall.bat" (
             set "VCVARSALL=%%i\VC\Auxiliary\Build\vcvarsall.bat"
         )

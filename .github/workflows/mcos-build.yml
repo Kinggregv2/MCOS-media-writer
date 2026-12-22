@@ -1,6 +1,7 @@
 # MC OS Media Writer: builds for Windows, Fedora, Arch and Debian on every push, for
 # Intel/AMD (x86_64) and ARM (aarch64) computers;
-# a version tag (like v5.3.50) publishes them all as a GitHub release.
+# every merge to main publishes them all as a GitHub release (v5.3.50 -> v5.3.51). To start a
+# bigger version, make that release on GitHub's Releases page: its packages are added to it.
 name: MC OS build
 
 on:
@@ -23,9 +24,16 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then v=${GITHUB_REF_NAME#v}; else
             v=$(sed -n 's/^set(MEDIAWRITER_\(MAJOR\|MINOR\|MICRO\)_VERSION "\([0-9]*\)")/\2/p' CMakeLists.txt | paste -sd.)
+          fi
+          if [[ "$GITHUB_REF" == refs/heads/main ]]; then
+            latest=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name' |
+              sed -n 's/^v\([0-9]*\.[0-9]*\.[0-9]*\)$/\1/p' | sort -V | tail -n 1)
+            if [[ -n "$latest" ]]; then v=${latest%.*}.$(( ${latest##*.} + 1 )); fi
           fi
           echo "version=${v//-/.}" >> "$GITHUB_OUTPUT"
 
@@ -189,12 +197,20 @@ jobs:
         with: { name: 'windows-${{ matrix.arch }}', path: out/* }
 
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: [fedora, arch, arch-arm, debian, windows]
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    needs: [version, fedora, arch, arch-arm, debian, windows]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v6
         with: { path: out, merge-multiple: true }
       - env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" out/* -R "$GITHUB_REPOSITORY" --title "MC OS Media Writer ${GITHUB_REF_NAME#v}" --generate-notes
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then tag=$GITHUB_REF_NAME; else tag=v$VERSION; fi
+          if gh release view "$tag" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$tag" out/* -R "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$tag" out/* -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+              --title "MC OS Media Writer ${tag#v}" --generate-notes
+          fi

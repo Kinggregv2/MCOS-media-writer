@@ -25,6 +25,9 @@
 #include <QTranslator>
 
 #include "crashhandler.h"
+#ifdef __linux
+#include "darkmode.h"
+#endif
 #include "drivemanager.h"
 #include "portalfiledialog.h"
 #include "releasemanager.h"
@@ -47,6 +50,9 @@ int main(int argc, char **argv)
     QApplication::setApplicationName("MCOS-MediaWriter");
 
     QApplication app(argc, argv);
+#ifdef __linux
+    DarkMode::apply();
+#endif
     app.styleHints()->setTabFocusBehavior(Qt::TabFocusAllControls);
     const int parseResult = options.parse(app.arguments());
     if (parseResult >= 0) {

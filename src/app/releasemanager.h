@@ -146,6 +146,17 @@ Q_SIGNALS:
     void localFileChanged();
 
 private:
+#if QT_VERSION < QT_VERSION_CHECK(6, 10, 0)
+    // (Debian 13 has Qt 6.8, which only has the older way to say that the filter changed)
+    void beginFilterChange()
+    {
+    }
+    void endFilterChange()
+    {
+        invalidateFilter();
+    }
+#endif
+
     ReleaseListModel *m_sourceModel{nullptr};
     bool m_frontPage{true};
     QString m_filterText{};

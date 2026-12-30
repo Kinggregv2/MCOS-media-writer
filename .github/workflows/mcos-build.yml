@@ -102,7 +102,7 @@ jobs:
             runner: ubuntu-latest
           - arch: aarch64
             runner: ubuntu-24.04-arm
-    container: debian:testing
+    container: debian:13 # (a package built on a newer Debian asks for newer libraries than Debian 13 has)
     steps:
       - uses: actions/checkout@v6
       - run: |
@@ -191,7 +191,9 @@ jobs:
           curl -sL -o NScurl.zip "https://github.com/negrutiu/nsis-nscurl/releases/download/v25.11.11.274/NScurl.zip"
           7z x -y -oNScurl_temp NScurl.zip >/dev/null && cp NScurl_temp/Plugins/x86-unicode/NScurl.dll dist/win/plugins/
           "/c/Program Files (x86)/NSIS/makensis.exe" -DCERTPATH="" -DCERTPASS="" -DVCREDIST_ARCH=${{ matrix.arch }} $n
-          mkdir -p out && mv dist/win/FMW-setup.exe "out/MCOS-MediaWriter-windows-${{ matrix.arch }}-$v.exe"
+          # the names the MCOS Store looks for: -windows-setup.exe (Intel/AMD) and -windows-arm64-setup.exe
+          kind=windows; if [[ "${{ matrix.arch }}" == arm64 ]]; then kind=windows-arm64; fi
+          mkdir -p out && mv dist/win/FMW-setup.exe "out/mcos-mediawriter-$v-$kind-setup.exe"
 
       - uses: actions/upload-artifact@v6
         with: { name: 'windows-${{ matrix.arch }}', path: out/* }

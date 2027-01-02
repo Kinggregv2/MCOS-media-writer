@@ -56,6 +56,8 @@ class ReleaseArchitecture;
  * @property beingUpdated is true while it's checking which images there are
  * @property selected the currently selected release
  * @property selectedIndex the index of the currently selected release
+ * @property forThisComputer whether MC OS is meant for the computer this runs on, whose hardware then decides
+ * @property advice which edition fits best and why
  */
 class ReleaseManager : public QSortFilterProxyModel
 {
@@ -64,6 +66,10 @@ class ReleaseManager : public QSortFilterProxyModel
 
     Q_PROPERTY(Release *selected READ selected NOTIFY selectedChanged)
     Q_PROPERTY(int selectedIndex READ selectedIndex WRITE setSelectedIndex NOTIFY selectedChanged)
+
+    Q_PROPERTY(bool canBeThisComputer READ canBeThisComputer CONSTANT)
+    Q_PROPERTY(bool forThisComputer READ forThisComputer WRITE setForThisComputer NOTIFY pickChanged)
+    Q_PROPERTY(QString advice READ advice NOTIFY pickChanged)
 
     Q_PROPERTY(ReleaseVariant *variant READ variant NOTIFY variantChanged)
     Q_PROPERTY(ReleaseVariant *localFile READ localFile NOTIFY localFileChanged)
@@ -84,6 +90,17 @@ public:
 
     ReleaseVariant *variant();
 
+    bool canBeThisComputer() const;
+    bool forThisComputer() const;
+    void setForThisComputer(bool o);
+    QString advice() const;
+    // why this edition won't work well on the computer it's for; empty if it should
+    Q_INVOKABLE QString problemWith(Release *release) const;
+
+    // the user's own choice, which is left alone from then on
+    Q_INVOKABLE void choose(int index);
+    Q_INVOKABLE void pickAgain();
+
 public Q_SLOTS:
     void fetchReleases();
     void variantChangedFilter();
@@ -93,11 +110,18 @@ Q_SIGNALS:
     void selectedChanged();
     void variantChanged();
     void localFileChanged();
+    void pickChanged();
 
 private:
+    void pick();
+    Release *bestEdition() const;
+    QString wantedArchitecture() const;
+
     ReleaseListModel *m_sourceModel{nullptr};
     int m_selectedIndex{0};
     int m_pending{0}; // answers still to come
+    bool m_forThisComputer{true};
+    bool m_userChose{false};
 };
 
 /**
@@ -178,6 +202,8 @@ public:
     Release(ReleaseManager *parent, int index, const QString &name, const QString &summary, const QStringList &description, const QString &subvariant, Release::Source source, const QString &icon, const QStringList &screenshots);
     void setLocalFile(const QString &path);
     bool updateImage(const QString &architecture, const QJsonObject &image);
+    bool hasArchitecture(const QString &architecture) const;
+    void selectArchitecture(const QString &architecture);
     State state() const;
     void startCheck();
     void checkFailed();

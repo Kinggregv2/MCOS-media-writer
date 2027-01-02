@@ -60,7 +60,10 @@ Page {
             model: releases.selected.version ? releases.selected.version.variants : []
             textRole: "name"
             Component.onCompleted: currentIndex = releases.selected.version ? releases.selected.version.variantIndex : 0
-            onActivated: releases.selected.version.variantIndex = currentIndex
+            onActivated: {
+                releases.selected.version.variantIndex = currentIndex
+                releases.choose(releases.selectedIndex)
+            }
         }
     }
 

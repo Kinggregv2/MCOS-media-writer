@@ -2,6 +2,8 @@
 
 Puts MC OS on a USB drive. You pick the edition (Debian MCOS, Fedora MCOS or Secure MCOS), it downloads it, writes it to the drive and checks it. Any other image file can be written too.
 
+It looks at the graphics card, processor, memory and start-up mode of the computer it runs on and picks the edition that fits (`src/app/hardware.cpp` has the rules, `--hardware` prints what it sees). Nothing of that is sent anywhere.
+
 The editions come from https://github.com/Kinggregv2/MCOS/releases/tag/iso: each has a `EDITION-ARCH.json` there (`debian-x86_64.json`) that lists the version, the checksum and the parts of the image. An edition without one is shown as "Not out yet" and appears by itself once it's there.
 
 To try it with other files: `mcos-mediawriter --releasesUrl http://localhost:8000`, the address that the JSON files are at.

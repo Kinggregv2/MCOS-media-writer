@@ -3,12 +3,12 @@
     "subvariant": "debian",
     "category": "product",
     "name": "Debian MCOS",
-    "summary": "The steadiest one. Starts on computers with UEFI (made after about 2012).",
+    "summary": "The steadiest one, for Intel and AMD processors.",
     "icon": "qrc:/logos/mcos",
     "screenshots": [],
     "description": [
       "<p>",
-      "The steadiest one. Starts on computers with UEFI (made after about 2012).",
+      "The steadiest one, for Intel and AMD processors.",
       "</p>"
     ]
   },

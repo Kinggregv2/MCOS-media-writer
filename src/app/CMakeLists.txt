@@ -7,6 +7,7 @@ set(MEDIAWRITER_SRCS
     crashhandler.cpp
     downloadmanager.cpp
     drivemanager.cpp
+    hardware.cpp
     main.cpp
     notifications.cpp
     portalfiledialog.cpp
@@ -89,7 +90,7 @@ if (UNIX AND NOT APPLE)
 endif()
 
 if (WIN32)
-    target_link_libraries(mediawriter dbghelp libwindisk)
+    target_link_libraries(mediawriter dbghelp setupapi libwindisk)
 endif()
 
 if (APPLE)

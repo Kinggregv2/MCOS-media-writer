@@ -33,9 +33,15 @@ Page {
     // a newer image may have come out while the app was open
     Component.onCompleted: {
         if (releases.selected.isLocal) // an .iso file was picked before
-            releases.selectedIndex = 0
+            releases.pickAgain()
         if (!releases.beingUpdated)
             releases.fetchReleases()
+    }
+
+    QQC2.Label {
+        Layout.fillWidth: true
+        wrapMode: QQC2.Label.Wrap
+        text: releases.advice
     }
 
     Repeater {
@@ -56,7 +62,7 @@ Page {
                 checked: releases.selectedIndex === edition.release.index
                 font.bold: true
                 text: edition.release.name
-                onClicked: releases.selectedIndex = edition.release.index
+                onClicked: releases.choose(edition.release.index)
             }
 
             QQC2.Label {
@@ -80,7 +86,23 @@ Page {
                     return qsTr("Can't reach the download. Check your internet connection, this tries again by itself.")
                 }
             }
+
+            QQC2.Label {
+                Layout.fillWidth: true
+                Layout.leftMargin: radio.contentItem.leftPadding + radio.leftPadding
+                wrapMode: QQC2.Label.Wrap
+                font.italic: true
+                visible: text
+                text: releases.advice && edition.available ? releases.problemWith(edition.release) : ""
+            }
         }
+    }
+
+    QQC2.CheckBox {
+        visible: releases.canBeThisComputer
+        text: qsTr("It's for a different computer")
+        checked: !releases.forThisComputer
+        onToggled: releases.forThisComputer = !checked
     }
 
     nextButtonEnabled: releases.selected && releases.selected.state === Units.ReleaseState.Available

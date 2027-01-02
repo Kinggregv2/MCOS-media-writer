@@ -42,9 +42,7 @@ constexpr uint NVIDIA = 0x10de;
 constexpr uint AMD = 0x1002;
 constexpr uint INTEL = 0x8086;
 
-// The same limits as mcos-nvidia-setup in MC OS: from the GTX 16 and RTX 20 on there's the current driver,
-// the GTX 900 and 10 need the older 580 one, and there's none for anything before those.
-constexpr uint NVIDIA_CURRENT = 0x1e00;
+// The same limit as mcos-nvidia-setup in MC OS: every edition has a driver from the GTX 750 on, there's none for older ones.
 constexpr uint NVIDIA_580 = 0x1340;
 
 // Secure MCOS runs every program in a virtual machine
@@ -223,9 +221,6 @@ QString Hardware::edition() const
 {
     if (m_architecture == "aarch64"_L1)
         return u"fedora"_s;
-    const Graphics *nvidia = graphics(NVIDIA);
-    if (nvidia && nvidia->device >= NVIDIA_580 && nvidia->device < NVIDIA_CURRENT)
-        return u"fedora"_s;
     return u"debian"_s;
 }
 
@@ -235,10 +230,8 @@ QString Hardware::reason() const
         return tr("It's the one for ARM processors.");
     if (const Graphics *nvidia = graphics(NVIDIA)) {
         const QString name = graphicsName(*nvidia);
-        if (nvidia->device >= NVIDIA_CURRENT)
-            return tr("It's the steadiest one and has the driver for your %1.").arg(name);
         if (nvidia->device >= NVIDIA_580)
-            return tr("Your %1 needs an older driver, which fits Fedora better.").arg(name);
+            return tr("It's the steadiest one and has the driver for your %1.").arg(name);
         return tr("It's the steadiest one. NVIDIA has no driver for your %1 anymore, so games will be slow on every edition.").arg(name);
     }
     for (uint vendor : {AMD, INTEL}) {

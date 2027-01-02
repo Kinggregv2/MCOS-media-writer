@@ -215,7 +215,7 @@ Release *ReleaseManager::bestEdition() const
 QString ReleaseManager::advice() const
 {
     if (!m_forThisComputer)
-        return tr("Debian MCOS fits most computers. Take Fedora MCOS if the other one has an NVIDIA GTX 900 or GTX 10 graphics card, or an ARM processor. They all need UEFI, which computers have since about 2012.");
+        return tr("Debian MCOS fits most computers. Take Fedora MCOS if the other one has an ARM processor. They all need UEFI, which computers have since about 2012.");
 
     const Hardware &hardware = Hardware::instance();
     const Release *best = bestEdition();

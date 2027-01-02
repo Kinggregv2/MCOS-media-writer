@@ -19,6 +19,7 @@
 
 #include "releasemanager.h"
 #include "drivemanager.h"
+#include "hardware.h"
 
 #include "isomd5/libcheckisomd5.h"
 
@@ -38,6 +39,9 @@ ReleaseManager::ReleaseManager(QObject *parent)
 {
     mDebug() << this->metaObject()->className() << "construction";
     setSourceModel(m_sourceModel);
+    m_forThisComputer = canBeThisComputer();
+    mDebug() << "This computer:" << Hardware::instance().report();
+    pick();
 
     qmlRegisterUncreatableType<Release>("MediaWriter", 1, 0, "Release", "");
     qmlRegisterUncreatableType<ReleaseVersion>("MediaWriter", 1, 0, "Version", "");
@@ -90,6 +94,7 @@ void ReleaseManager::fetchReleases()
                     r->checkFailed();
                 }
                 r->checkAnswered();
+                pick();
                 if (--m_pending == 0) {
                     Q_EMIT beingUpdatedChanged();
                     for (int j = 0; j < m_sourceModel->rowCount(); j++) {
@@ -172,6 +177,104 @@ ReleaseVariant *ReleaseManager::variant()
         }
     }
     return nullptr;
+}
+
+bool ReleaseManager::canBeThisComputer() const
+{
+    return Hardware::instance().supported();
+}
+
+bool ReleaseManager::forThisComputer() const
+{
+    return m_forThisComputer;
+}
+
+void ReleaseManager::setForThisComputer(bool o)
+{
+    if (m_forThisComputer != o) {
+        m_forThisComputer = o;
+        pickAgain();
+    }
+}
+
+QString ReleaseManager::wantedArchitecture() const
+{
+    return m_forThisComputer ? Hardware::instance().architecture() : u"x86_64"_s;
+}
+
+Release *ReleaseManager::bestEdition() const
+{
+    const QString edition = m_forThisComputer ? Hardware::instance().edition() : u"debian"_s;
+    for (int i = 0; i < m_sourceModel->rowCount(); i++) {
+        if (get(i)->subvariant() == edition)
+            return get(i);
+    }
+    return get(0);
+}
+
+QString ReleaseManager::advice() const
+{
+    if (!m_forThisComputer)
+        return tr("Debian MCOS fits most computers. Take Fedora MCOS if the other one has an NVIDIA GTX 900 or GTX 10 graphics card, or an ARM processor. They all need UEFI, which computers have since about 2012.");
+
+    const Hardware &hardware = Hardware::instance();
+    const Release *best = bestEdition();
+    QString ret = tr("Best for this computer: %1. %2").arg(best->name(), hardware.reason());
+    if (best->state() == Release::NOT_OUT && selected() != best && selected()->state() == Release::AVAILABLE)
+        ret += u' ' + tr("It isn't out yet, %1 works too.").arg(selected()->name());
+    if (!hardware.startProblem().isEmpty())
+        ret += "\n\n"_L1 + hardware.startProblem();
+    return ret;
+}
+
+QString ReleaseManager::problemWith(Release *release) const
+{
+    if (!m_forThisComputer || !release)
+        return QString();
+    if (release->state() == Release::AVAILABLE && !release->hasArchitecture(wantedArchitecture()))
+        return tr("Won't work on this computer: it's for a different kind of processor.");
+    if (release->subvariant() == "secure"_L1)
+        return Hardware::instance().secureProblem();
+    return QString();
+}
+
+void ReleaseManager::choose(int index)
+{
+    m_userChose = true;
+    setSelectedIndex(index);
+    Q_EMIT pickChanged();
+}
+
+void ReleaseManager::pickAgain()
+{
+    m_userChose = false;
+    setSelectedIndex(bestEdition()->index());
+    pick();
+}
+
+// Selects the edition that fits best, or while that one isn't out the other one if it works too.
+// (Secure MCOS is never picked by itself: it's slower and for people who know they want it.)
+void ReleaseManager::pick()
+{
+    if (!m_userChose && !selected()->isLocal()) {
+        const QString architecture = wantedArchitecture();
+        Release *best = bestEdition();
+        if (best->state() != Release::CHECKING && !best->hasArchitecture(architecture)) {
+            for (int i = 0; i < m_sourceModel->rowCount(); i++) {
+                Release *r = get(i);
+                if (!r->isLocal() && r->subvariant() != "secure"_L1 && r->hasArchitecture(architecture)) {
+                    best = r;
+                    break;
+                }
+            }
+        }
+        setSelectedIndex(best->index());
+        for (int i = 0; i < m_sourceModel->rowCount(); i++) {
+            if (!get(i)->isLocal())
+                get(i)->selectArchitecture(architecture);
+        }
+    }
+    Q_EMIT pickChanged();
 }
 
 QVariant ReleaseListModel::headerData(int section, Qt::Orientation orientation, int role) const
@@ -356,6 +459,28 @@ bool Release::updateImage(const QString &architecture, const QJsonObject &image)
     }
     variant->updateImage(image["version"].toString(), file, sha256, size, parts);
     return true;
+}
+
+bool Release::hasArchitecture(const QString &architecture) const
+{
+    if (!m_versions.isEmpty()) {
+        for (auto i : m_versions.first()->variantList()) {
+            if (i->arch() == ReleaseArchitecture::fromAbbreviation(architecture))
+                return true;
+        }
+    }
+    return false;
+}
+
+void Release::selectArchitecture(const QString &architecture)
+{
+    if (m_versions.isEmpty())
+        return;
+    const auto variants = m_versions.first()->variantList();
+    for (int i = 0; i < variants.count(); i++) {
+        if (variants[i]->arch() == ReleaseArchitecture::fromAbbreviation(architecture))
+            m_versions.first()->setSelectedVariantIndex(i);
+    }
 }
 
 Release::State Release::state() const

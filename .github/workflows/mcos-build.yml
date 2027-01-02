@@ -165,6 +165,17 @@ jobs:
           "/c/Program Files/CMake/bin/cmake.exe" .. -GNinja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$QT_ROOT_DIR"
           "/c/Program Files/CMake/bin/cmake.exe" --build . --config Release
 
+      - name: Read this computer's hardware
+        shell: bash
+        run: |
+          export PATH="$QT_ROOT_DIR/bin:$PATH"
+          build/src/app/mediawriter.exe --hardware | tee hardware.txt
+          if [[ "${{ matrix.arch }}" == arm64 ]]; then arch=aarch64 edition=fedora; else arch=x86_64 edition=debian; fi
+          grep -q "^Processor: $arch" hardware.txt
+          grep -q "^UEFI: \(yes\|no\)" hardware.txt
+          grep -q "^Memory: [1-9][0-9][0-9][0-9]" hardware.txt
+          grep -q "^Best edition: $edition" hardware.txt
+
       - name: Bundle Qt
         shell: bash
         run: |

@@ -18,6 +18,7 @@
  */
 
 #include "utilities.h"
+#include "hardware.h"
 
 #include <QDebug>
 #include <QElapsedTimer>
@@ -121,6 +122,10 @@ int Options::parse(QStringList argv)
     if (argv.contains("--no-user-agent")) {
         noUserAgent = true;
     }
+    if (argv.contains("--hardware")) {
+        QTextStream(stdout) << Hardware::instance().report() << "\n";
+        return 0;
+    }
     if (argv.contains("--help")) {
         printHelp();
         return 0;
@@ -143,7 +148,7 @@ int Options::parse(QStringList argv)
 void Options::printHelp()
 {
     QTextStream out(stdout);
-    out << "mediawriter [--no-user-agent] [--releasesUrl <url>] [--logging|-l] [--verbose|-v]\n";
+    out << "mediawriter [--no-user-agent] [--releasesUrl <url>] [--hardware] [--logging|-l] [--verbose|-v]\n";
 }
 
 static void myMessageOutput(QtMsgType type, const QMessageLogContext &context, const QString &msg)

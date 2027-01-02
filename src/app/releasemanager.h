@@ -40,15 +40,6 @@ class ReleaseArchitecture;
  *
  * Release -> Version -> Variant
  *
- * Server  -> 24      -> Full    -> x86_64
- *                               -> i686
- *                    -> Netinst -> x86_64
- *                               -> i686
- *         -> 23      -> Full    -> x86_64
- *                               -> i686
- *                    -> Netinst -> x86_64
- *                               -> i686
- *
  * Variant can be downloaded.
  * Variant can be written to a drive - that's handled by the target drive object itself.
  *
@@ -58,39 +49,24 @@ class ReleaseArchitecture;
 /**
  * @brief The ReleaseManager class
  *
- * The main entry point to access all the available releases.
+ * The main entry point to the editions of MC OS that can be downloaded, and to the picked image file.
  *
- * It is a QSortFilterProxyModel - that means the actual release data has to be provided first by the @ref ReleaseListModel .
+ * As a model it lists the editions only, see @ref ReleaseListModel for everything.
  *
- * It's also a @ref DownloadReceiver - it tries to fetch the list of current releases when the app is started
- *
- * @property frontPage is true if the application is on the front page
- * @property beingUpdated is true when the background data update is still running (waiting for data)
- * @property filterArchitecture index of the currently selected architecture
- * @property filterText user-entered text filter
+ * @property beingUpdated is true while it's checking which images there are
  * @property selected the currently selected release
  * @property selectedIndex the index of the currently selected release
- * @property architectures the list of the available architectures
  */
-class ReleaseManager : public QSortFilterProxyModel, public DownloadReceiver
+class ReleaseManager : public QSortFilterProxyModel
 {
     Q_OBJECT
-    Q_PROPERTY(bool frontPage READ frontPage WRITE setFrontPage NOTIFY frontPageChanged)
     Q_PROPERTY(bool beingUpdated READ beingUpdated NOTIFY beingUpdatedChanged)
-
-    Q_PROPERTY(int filterArchitecture READ filterArchitecture WRITE setFilterArchitecture NOTIFY filterArchitectureChanged)
-    Q_PROPERTY(int filterSource READ filterSource WRITE setFilterSource NOTIFY filterSourceChanged)
-    Q_PROPERTY(QString filterText READ filterText WRITE setFilterText NOTIFY filterTextChanged)
 
     Q_PROPERTY(Release *selected READ selected NOTIFY selectedChanged)
     Q_PROPERTY(int selectedIndex READ selectedIndex WRITE setSelectedIndex NOTIFY selectedChanged)
 
     Q_PROPERTY(ReleaseVariant *variant READ variant NOTIFY variantChanged)
-
-    Q_PROPERTY(QStringList architectures READ architectures CONSTANT)
     Q_PROPERTY(ReleaseVariant *localFile READ localFile NOTIFY localFileChanged)
-
-    Q_PROPERTY(int firstSource READ firstSource NOTIFY firstSourceChanged)
 public:
     explicit ReleaseManager(QObject *parent = 0);
     bool filterAcceptsRow(int source_row, const QModelIndex &source_parent) const override;
@@ -99,26 +75,8 @@ public:
 
     bool beingUpdated() const;
 
-    bool frontPage() const;
-    void setFrontPage(bool o);
-
-    QString filterText() const;
-    void setFilterText(const QString &o);
-
     Q_INVOKABLE void selectLocalFile(const QString &path = QString());
     ReleaseVariant *localFile() const;
-
-    bool
-    updateUrl(const QString &release, int version, const QString &status, const QString &type, const QString &category, const QDateTime &releaseDate, const QString &architecture, const QString &url, const QString &sha256, int64_t size);
-
-    QStringList architectures() const;
-    int filterArchitecture() const;
-    void setFilterArchitecture(int o);
-
-    int filterSource() const;
-    void setFilterSource(int source);
-
-    int firstSource() const;
 
     Release *selected() const;
     int selectedIndex() const;
@@ -126,44 +84,20 @@ public:
 
     ReleaseVariant *variant();
 
-    // DownloadReceiver interface
-    void onStringDownloaded(const QString &text) override;
-    virtual void onDownloadError(const QString &message) override;
-
 public Q_SLOTS:
     void fetchReleases();
     void variantChangedFilter();
 
 Q_SIGNALS:
     void beingUpdatedChanged();
-    void frontPageChanged();
-    void filterTextChanged();
-    void filterArchitectureChanged();
-    void filterSourceChanged();
     void selectedChanged();
-    void firstSourceChanged();
     void variantChanged();
     void localFileChanged();
 
 private:
-#if QT_VERSION < QT_VERSION_CHECK(6, 10, 0)
-    // (Debian 13 has Qt 6.8, which only has the older way to say that the filter changed)
-    void beginFilterChange()
-    {
-    }
-    void endFilterChange()
-    {
-        invalidateFilter();
-    }
-#endif
-
     ReleaseListModel *m_sourceModel{nullptr};
-    bool m_frontPage{true};
-    QString m_filterText{};
-    int m_filterArchitecture{0};
-    int m_filterSource{0};
     int m_selectedIndex{0};
-    bool m_beingUpdated{false};
+    int m_pending{0}; // answers still to come
 };
 
 /**
@@ -205,7 +139,7 @@ private:
  * @property description the extensive description of the release - displayed on the detail screen
  * @property source one of the sources listed in the @ref Source enum
  * @property isLocal true if @ref source is @ref Source::LOCAL
- * @property category a string representation of @ref source
+ * @property state whether there is an image of it to download
  * @property icon path of the icon of this release
  * @property screenshots a list of paths to screenshots (typically HTTP URLs)
  * @property prerelease true if the release contains a prerelease version of a future version
@@ -224,7 +158,7 @@ class Release : public QObject
 
     Q_PROPERTY(Source source READ source CONSTANT)
     Q_PROPERTY(bool isLocal READ isLocal CONSTANT)
-    Q_PROPERTY(QString category READ sourceString CONSTANT)
+    Q_PROPERTY(State state READ state NOTIFY stateChanged)
 
     Q_PROPERTY(QString icon READ icon CONSTANT)
     Q_PROPERTY(QStringList screenshots READ screenshots CONSTANT)
@@ -236,13 +170,18 @@ class Release : public QObject
     Q_PROPERTY(ReleaseVersion *version READ selectedVersion NOTIFY selectedVersionChanged)
     Q_PROPERTY(int versionIndex READ selectedVersionIndex WRITE setSelectedVersionIndex NOTIFY selectedVersionChanged)
 public:
-    enum Source { PRODUCT, LOCAL, SPINS, LABS, EMERGING, OTHER };
+    enum Source { PRODUCT, LOCAL, OTHER };
     Q_ENUMS(Source)
-    Q_INVOKABLE QString sourceString();
+    enum State { CHECKING, AVAILABLE, NOT_OUT, UNREACHABLE };
+    Q_ENUMS(State)
 
     Release(ReleaseManager *parent, int index, const QString &name, const QString &summary, const QStringList &description, const QString &subvariant, Release::Source source, const QString &icon, const QStringList &screenshots);
     void setLocalFile(const QString &path);
-    bool updateUrl(int version, const QString &status, const QString &type, const QDateTime &releaseDate, const QString &architecture, const QString &url, const QString &sha256, int64_t size);
+    bool updateImage(const QString &architecture, const QJsonObject &image);
+    State state() const;
+    void startCheck();
+    void checkFailed();
+    void checkAnswered();
     ReleaseManager *manager();
 
     int index() const;
@@ -269,8 +208,11 @@ Q_SIGNALS:
     void versionsChanged();
     void selectedVersionChanged();
     void prereleaseChanged();
+    void stateChanged();
 
 private:
+    int m_checksLeft{2};
+    bool m_checkFailed{false};
     int m_index{0};
     QString m_name{};
     QString m_summary{};
@@ -319,8 +261,6 @@ public:
     Release *release();
     const Release *release() const;
 
-    bool updateUrl(const QString &status, const QString &type, const QDateTime &releaseDate, const QString &architecture, const QString &url, const QString &sha256, int64_t size);
-
     int number() const;
     QString name() const;
     ReleaseVersion::Status status() const;
@@ -353,9 +293,8 @@ private:
  * The variant of the release version. Usually it represents different architectures. It's possible to differentiate netinst and dvd images here too.
  *
  * @property arch architecture of the variant
- * @property type the type of the variant, like live or netinst
  * @property name the name of the release, generated from @ref arch and @ref type
- * @property url the URL pointing to the image
+ * @property build the version of the image, like 20261230.1623
  * @property shaHash SHA256 hash of the image
  * @property iso the path to the image on the drive
  * @property size the size of the image in bytes
@@ -368,11 +307,10 @@ class ReleaseVariant : public QObject, public DownloadReceiver
 {
     Q_OBJECT
     Q_PROPERTY(ReleaseArchitecture *arch READ arch CONSTANT)
-    Q_PROPERTY(ReleaseVariant::Type type READ type CONSTANT)
     Q_PROPERTY(QString name READ name CONSTANT)
 
-    Q_PROPERTY(QString url READ url NOTIFY urlChanged)
-    Q_PROPERTY(QString shaHash READ shaHash NOTIFY shaHashChanged)
+    Q_PROPERTY(QString build READ build NOTIFY imageChanged)
+    Q_PROPERTY(QString shaHash READ shaHash NOTIFY imageChanged)
     Q_PROPERTY(QString iso READ iso NOTIFY isoChanged)
     Q_PROPERTY(qreal size READ size NOTIFY sizeChanged) // stored as a 64b int, UI doesn't need the precision and QML doesn't support long ints
     Q_PROPERTY(qreal realSize READ realSize NOTIFY realSizeChanged) // size after decompression
@@ -382,8 +320,6 @@ class ReleaseVariant : public QObject, public DownloadReceiver
     Q_PROPERTY(QString statusString READ statusString NOTIFY statusChanged)
     Q_PROPERTY(QString errorString READ errorString WRITE setErrorString NOTIFY errorStringChanged)
 public:
-    enum Type { LIVE = 0, NETINSTALL, FULL, ATOMIC };
-    Q_ENUMS(Type)
     enum Status { PREPARING = 0, DOWNLOADING, DOWNLOAD_VERIFYING, READY, WRITING_NOT_POSSIBLE, WRITING, WRITE_VERIFYING, FINISHED, FAILED_VERIFICATION, FAILED_DOWNLOAD, FAILED };
     Q_ENUMS(Status)
     const QStringList m_statusStrings{tr("Preparing"),
@@ -398,10 +334,10 @@ public:
                                       tr("Download failed"),
                                       tr("Error")};
 
-    ReleaseVariant(ReleaseVersion *parent, QString url, QString shaHash, int64_t size, ReleaseArchitecture *arch, Type type = LIVE);
+    ReleaseVariant(ReleaseVersion *parent, ReleaseArchitecture *arch);
     ReleaseVariant(ReleaseVersion *parent, const QString &file, int64_t size);
 
-    bool updateUrl(const QString &url, const QString &sha256, int64_t size);
+    void updateImage(const QString &version, const QString &file, const QString &sha256, qint64 size, const QList<DownloadPart> &parts);
 
     ReleaseVersion *releaseVersion();
     const ReleaseVersion *releaseVersion() const;
@@ -409,11 +345,11 @@ public:
     const Release *release() const;
 
     ReleaseArchitecture *arch() const;
-    ReleaseVariant::Type type() const;
     QString name() const;
     QString fullName();
 
-    QString url() const;
+    QString build() const;
+    Q_INVOKABLE bool isDownloaded() const;
     QString shaHash() const;
     QString iso() const;
     QString temporaryPath() const;
@@ -442,10 +378,9 @@ Q_SIGNALS:
     void isoChanged();
     void statusChanged();
     void errorStringChanged();
-    void urlChanged();
+    void imageChanged();
     void sizeChanged();
     void realSizeChanged();
-    void shaHashChanged();
 
 public Q_SLOTS:
     void download();
@@ -455,8 +390,9 @@ private:
     QString m_temporaryIso{};
     QString m_iso{};
     ReleaseArchitecture *m_arch{nullptr};
-    ReleaseVariant::Type m_type{LIVE};
-    QString m_url{};
+    QString m_build{};
+    QString m_file{};
+    QList<DownloadPart> m_parts{};
     QString m_shaHash{};
     int64_t m_size{0};
     int64_t m_realSize{0};

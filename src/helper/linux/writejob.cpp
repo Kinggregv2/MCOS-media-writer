@@ -26,6 +26,8 @@
 #include <QTimer>
 #include <QtGlobal>
 
+#include <cstring>
+
 #include <lzma.h>
 
 #include "isomd5/libcheckisomd5.h"
@@ -195,6 +197,14 @@ bool WriteJob::check(int fd)
     out.flush();
     switch (mediaCheckFD(fd, &WriteJob::staticOnMediaCheckAdvanced, this)) {
     case ISOMD5SUM_CHECK_NOT_FOUND:
+        // no checksum inside the image (Debian's have none): compare the drive with the file
+        if (!compare(fd)) {
+            err << tr("Your drive is probably damaged.") << "\n";
+            err.flush();
+            qApp->exit(1);
+            return false;
+        }
+        [[fallthrough]];
     case ISOMD5SUM_CHECK_PASSED:
         out << "DONE\n";
         out.flush();
@@ -212,6 +222,29 @@ bool WriteJob::check(int fd)
         err.flush();
         qApp->exit(1);
         return false;
+    }
+    return true;
+}
+
+bool WriteJob::compare(int fd)
+{
+    if (what.endsWith(".xz"))
+        return true;
+
+    QFile file(what);
+    if (!file.open(QIODevice::ReadOnly))
+        return false;
+
+    auto bufferOwner = pageAlignedBuffer();
+    char *buffer = std::get<1>(bufferOwner);
+    const qint64 size = std::get<2>(bufferOwner);
+    for (qint64 offset = 0; offset < file.size();) {
+        const QByteArray expected = file.read(size);
+        // (whole blocks, O_DIRECT can't read less)
+        if (expected.isEmpty() || ::pread(fd, buffer, size, offset) < expected.size() || memcmp(buffer, expected.constData(), expected.size()) != 0)
+            return false;
+        offset += expected.size();
+        onMediaCheckAdvanced(offset, file.size());
     }
     return true;
 }

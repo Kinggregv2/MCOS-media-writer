@@ -45,6 +45,7 @@ public:
 
 private:
     bool check(HANDLE driveHandle);
+    bool compare(HANDLE driveHandle);
     bool write(HANDLE &driveHandle, HANDLE &logicalHandle);
     bool writeCompressed(HANDLE driveHandle);
     bool writePlain(HANDLE driveHandle);

@@ -483,6 +483,29 @@ bool WriteJob::writePlain(HANDLE driveHandle)
     return true;
 }
 
+bool WriteJob::compare(HANDLE driveHandle)
+{
+    if (m_image.endsWith(".xz"))
+        return true;
+
+    QFile file(m_image);
+    LARGE_INTEGER zero = {};
+    if (!file.open(QIODevice::ReadOnly) || !SetFilePointerEx(driveHandle, zero, NULL, FILE_BEGIN))
+        return false;
+
+    const DWORD blockSize = 4 * 1024 * 1024; // a multiple of every sector size
+    QByteArray buffer(blockSize, 0);
+    for (qint64 offset = 0; offset < file.size();) {
+        const QByteArray expected = file.read(blockSize);
+        DWORD bytes = 0;
+        if (expected.isEmpty() || !ReadFile(driveHandle, buffer.data(), blockSize, &bytes, NULL) || bytes < static_cast<DWORD>(expected.size()) || !buffer.startsWith(expected))
+            return false;
+        offset += expected.size();
+        onMediaCheckAdvanced(offset, file.size());
+    }
+    return true;
+}
+
 bool WriteJob::check(HANDLE driveHandle)
 {
     m_diskManagement->logMessage(QtCriticalMsg, QStringLiteral("Starting verification of written data"));
@@ -501,6 +524,14 @@ bool WriteJob::check(HANDLE driveHandle)
 
     switch (mediaCheckFD(_open_osfhandle(reinterpret_cast<intptr_t>(driveHandle), 0), &WriteJob::staticOnMediaCheckAdvanced, this)) {
     case ISOMD5SUM_CHECK_NOT_FOUND:
+        // no checksum inside the image (Debian's have none): compare the drive with the file
+        if (!compare(driveHandle)) {
+            m_diskManagement->logMessage(QtCriticalMsg, QStringLiteral("The drive differs from the image"));
+            m_err << tr("Your drive is probably damaged.") << "\n";
+            m_err.flush();
+            return false;
+        }
+        [[fallthrough]];
     case ISOMD5SUM_CHECK_PASSED:
         m_diskManagement->logMessage(QtCriticalMsg, QStringLiteral("Check passed"));
         m_out << "DONE\n";

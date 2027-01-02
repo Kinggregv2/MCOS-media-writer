@@ -27,7 +27,7 @@ Page {
 
     property int availableDrives: drives.length
     property int currentStatus: releases.variant.status
-    property string file: mainWindow.selectedOption == Units.MainSelect.Write ? (String)(releases.localFile.iso).split("/").slice(-1)[0] : releases.selected.name + " " + releases.selected.version.number
+    property string file: mainWindow.selectedOption == Units.MainSelect.Write ? (String)(releases.localFile.iso).split("/").slice(-1)[0] : releases.selected.name
 
     imageSource: "qrc:/downloadPageImage"
     layoutSpacing: units.gridUnit
@@ -144,14 +144,6 @@ Page {
         }
 
         QQC2.Label {
-            id: messageArmBoard
-            visible: false //boardCombo.otherSelected
-            text: qsTr("Your board or device is not supported by MC OS Media Writer yet. Please check <a href=%1>this page</a> for more information about its compatibility with Fedora and how to create bootable media for it.").arg("https://fedoraproject.org/wiki/Architectures/ARM")
-            width: infoColumn.width
-            wrapMode: QQC2.Label.Wrap
-        }
-
-        QQC2.Label {
             id: messageDriveSize
             enabled: currentStatus != Units.DownloadStatus.Writing &&
                      currentStatus != Units.DownloadStatus.Write_Verifying &&
@@ -255,7 +247,7 @@ Page {
                  currentStatus == Units.DownloadStatus.Failed) {
             return availableDrives
         }
-        return false
+        return currentStatus == Units.DownloadStatus.Failed_Download
     }
     nextButtonText: {
         if (currentStatus === Units.DownloadStatus.Ready)
@@ -279,8 +271,10 @@ Page {
                    currentStatus === Units.DownloadStatus.Ready) {
             if (selectedOption != Units.MainSelect.Write)
                 releases.variant.download()
-            drives.selected.setImage(releases.variant)
-            drives.selected.write(releases.variant)
+            if (drives.selected) {
+                drives.selected.setImage(releases.variant)
+                drives.selected.write(releases.variant)
+            }
         }
     }
 }

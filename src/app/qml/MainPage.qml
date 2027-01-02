@@ -30,7 +30,7 @@ Page {
 
     QQC2.RadioButton {
         checked: selectedOption == Units.MainSelect.Download
-        text: qsTr("Download automatically")
+        text: qsTr("Download MC OS")
         onClicked: {
             selectedOption = Units.MainSelect.Download
         }

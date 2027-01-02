@@ -19,9 +19,8 @@
 
 #include "downloadmanager.h"
 
-#include <QAbstractEventDispatcher>
-#include <QApplication>
 #include <QDir>
+#include <QFileInfo>
 #include <QNetworkProxyFactory>
 #include <QRegularExpression>
 #include <QStandardPaths>
@@ -46,7 +45,7 @@ QString DownloadManager::dir()
 
 QString DownloadManager::userAgent()
 {
-    QString ret = QString("FedoraMediaWriter/%1 (").arg(MEDIAWRITER_VERSION);
+    QString ret = QString("MCOS-MediaWriter/%1 (").arg(MEDIAWRITER_VERSION);
     ret.append(QString("%1").arg(QSysInfo::prettyProductName().replace(QRegularExpression("[()]"), "")));
     ret.append(QString("; %1").arg(QSysInfo::buildAbi()));
     ret.append(QString("; %1").arg(QLocale(QLocale().language()).name()));
@@ -59,145 +58,50 @@ QString DownloadManager::userAgent()
 }
 
 /*
- * TODO explain how this works
+ * Downloads the parts one after the other into FILE.part. The caller renames it once it's checked.
  */
-QString DownloadManager::downloadFile(DownloadReceiver *receiver, const QUrl &url, const QString &folder, Progress *progress)
+QString DownloadManager::downloadFile(DownloadReceiver *receiver, const QList<DownloadPart> &parts, const QString &fileName, Progress *progress)
 {
-    mDebug() << this->metaObject()->className() << "Going to download" << url;
-    QString bareFileName = QString("%1/%2").arg(folder).arg(url.fileName());
+    const QString path = QString("%1/%2").arg(dir(), QFileInfo(fileName).fileName());
+    mDebug() << this->metaObject()->className() << "Going to download" << path << "in" << parts.count() << "parts";
 
-    QDir dir;
-    dir.mkpath(folder);
+    QDir().mkpath(dir());
 
-    if (QFile::exists(bareFileName)) {
-        mDebug() << this->metaObject()->className() << "The file already exists on" << bareFileName;
-        return bareFileName;
+    qint64 size = 0;
+    for (const auto &part : parts)
+        size += part.size;
+    if (isDownloaded(fileName, size)) {
+        mDebug() << this->metaObject()->className() << "The file already exists on" << path;
+        return path;
     }
 
-    m_mirrorCache.clear();
-    m_mirrorCache << url.toString();
-
-    if (m_current)
-        m_current->deleteLater();
-
-    m_current = new Download(this, receiver, bareFileName, progress);
-    connect(m_current, &QObject::destroyed, [&]() {
-        m_current = nullptr;
-    });
-    if (url.host() == "download.fedoraproject.org")
-        fetchPageAsync(this, "https://mirrors.fedoraproject.org/mirrorlist?path=" + url.path());
-    else
-        onStringDownloaded(QString()); // MC OS: no mirrors, download from the link itself
-
-    return bareFileName + ".part";
+    cancel();
+    m_current = new Download(this, receiver, path + ".part", parts, progress);
+    return path + ".part";
 }
 
-void DownloadManager::fetchPageAsync(DownloadReceiver *receiver, const QString &url)
+QNetworkReply *DownloadManager::get(const QUrl &url, qint64 from)
 {
-    QNetworkRequest request;
-    request.setUrl(QUrl(url));
-    // request.setAttribute(QNetworkRequest::FollowRedirectsAttribute, true);
-
+    QNetworkRequest request(url);
+    if (from > 0)
+        request.setRawHeader("Range", QString("bytes=%1-").arg(from).toLatin1());
     if (!options.noUserAgent)
         request.setHeader(QNetworkRequest::UserAgentHeader, userAgent());
-
-    auto reply = m_manager.get(request);
-    auto download = new Download(this, receiver, QString());
-    download->handleNewReply(reply);
-    Q_UNUSED(download)
-}
-
-QString DownloadManager::fetchPage(const QString &url)
-{
-    Q_UNUSED(url)
-    return QString();
-}
-
-QNetworkReply *DownloadManager::tryAnotherMirror()
-{
-    if (m_mirrorCache.isEmpty())
-        return nullptr;
-    if (!m_current)
-        return nullptr;
-
-    QNetworkRequest request;
-    // request.setAttribute(QNetworkRequest::FollowRedirectsAttribute, true);
-    request.setUrl(m_mirrorCache.first());
-    request.setRawHeader("Range", QString("bytes=%1-").arg(m_current->bytesDownloaded()).toLocal8Bit());
-    if (!options.noUserAgent)
-        request.setHeader(QNetworkRequest::UserAgentHeader, userAgent());
-
-    m_mirrorCache.removeFirst();
     return m_manager.get(request);
 }
 
 void DownloadManager::cancel()
 {
     if (m_current) {
-        m_current->deleteLater();
-        m_current = nullptr;
         mDebug() << this->metaObject()->className() << "Cancelling";
+        delete m_current;
     }
 }
 
-bool DownloadManager::isDownloaded(const QUrl &url) const
+bool DownloadManager::isDownloaded(const QString &fileName, qint64 size) const
 {
-    const QString filePath = QString("%1/%2").arg(DownloadManager::dir()).arg(url.fileName());
-
-    return QFile::exists(filePath);
-}
-
-void DownloadManager::onStringDownloaded(const QString &text)
-{
-    if (!m_current)
-        return;
-
-    mDebug() << this->metaObject()->className() << "Received a list of mirrors";
-
-    QStringList mirrors;
-    for (const QString &i : text.split("\n")) {
-        if (!i.trimmed().startsWith("#") && !i.trimmed().isEmpty()) {
-            mirrors.append(i.trimmed());
-            if (mirrors.count() == 8)
-                break;
-        }
-    }
-    if (!mirrors.isEmpty())
-        m_mirrorCache = mirrors;
-
-    if (!m_current->hasCatchedUp())
-        return;
-
-    QNetworkRequest request;
-    // request.setAttribute(QNetworkRequest::FollowRedirectsAttribute, true);
-    request.setUrl(m_mirrorCache.first());
-
-    request.setRawHeader("Range", QString("bytes=%1-").arg(m_current->bytesDownloaded()).toLocal8Bit());
-    if (!options.noUserAgent)
-        request.setHeader(QNetworkRequest::UserAgentHeader, userAgent());
-
-    m_mirrorCache.removeFirst();
-    m_current->handleNewReply(m_manager.get(request));
-}
-
-void DownloadManager::onDownloadError(const QString &message)
-{
-    mWarning() << "Unable to get the mirror list:" << message;
-
-    if (m_mirrorCache.isEmpty()) {
-        m_current->handleNewReply(nullptr);
-        return;
-    }
-
-    QNetworkRequest request;
-    // request.setAttribute(QNetworkRequest::FollowRedirectsAttribute, true);
-    request.setUrl(m_mirrorCache.first());
-    request.setRawHeader("Range", QString("bytes=%1-").arg(m_current->bytesDownloaded()).toLocal8Bit());
-    if (!options.noUserAgent)
-        request.setHeader(QNetworkRequest::UserAgentHeader, userAgent());
-
-    m_mirrorCache.removeFirst();
-    m_current->handleNewReply(m_manager.get(request));
+    const QFileInfo info(QString("%1/%2").arg(dir(), QFileInfo(fileName).fileName()));
+    return !fileName.isEmpty() && info.isFile() && info.size() == size;
 }
 
 DownloadManager::DownloadManager()
@@ -206,224 +110,168 @@ DownloadManager::DownloadManager()
     QNetworkProxyFactory::setUseSystemConfiguration(true);
 }
 
-Download::Download(DownloadManager *parent, DownloadReceiver *receiver, const QString &filePath, Progress *progress)
+Download::Download(DownloadManager *parent, DownloadReceiver *receiver, const QString &path, const QList<DownloadPart> &parts, Progress *progress)
     : QObject(parent)
+    , m_manager(parent)
     , m_receiver(receiver)
-    , m_path(filePath)
+    , m_parts(parts)
     , m_progress(progress)
+    , m_file(path)
 {
-    m_timer.setSingleShot(true);
-    connect(&m_timer, SIGNAL(timeout()), this, SLOT(onTimedOut()));
+    for (const auto &part : m_parts)
+        m_size += part.size;
 
-    if (!m_path.isEmpty()) {
-        m_file = new QFile(m_path + ".part", this);
+    m_timeout.setSingleShot(true);
+    m_timeout.setInterval(30000);
+    connect(&m_timeout, &QTimer::timeout, this, [this]() {
+        failed(tr("Connection timed out"));
+    });
+    m_retry.setSingleShot(true);
+    connect(&m_retry, &QTimer::timeout, this, &Download::requestNext);
 
-        if (m_file->exists()) {
-            m_bytesDownloaded = m_file->size();
-            m_catchingUp = true;
-        }
-    }
-
-    QTimer::singleShot(0, this, SLOT(start()));
-}
-
-DownloadManager *Download::manager()
-{
-    return qobject_cast<DownloadManager *>(parent());
-}
-
-void Download::handleNewReply(QNetworkReply *reply)
-{
-    if (!reply) {
-        m_receiver->onDownloadError(tr("Unable to fetch the requested image."));
+    // created right away: the helper that waits for the download watches this file
+    if (!m_file.open(QIODevice::ReadWrite)) {
+        QTimer::singleShot(0, this, [this]() {
+            giveUp(tr("The download file is not writable."));
+        });
         return;
     }
-    mDebug() << this->metaObject()->className() << "Trying to download from a mirror:" << reply->url();
-
-    if (m_reply)
-        m_reply->deleteLater();
-    m_reply = reply;
-    // have only a 64MB buffer in case the user is on a very fast network
-    m_reply->setReadBufferSize(64 * 1024 * 1024);
-    m_reply->setParent(this);
-
-    connect(m_reply, &QNetworkReply::readyRead, this, &Download::onReadyRead);
-#if (QT_VERSION >= QT_VERSION_CHECK(5, 15, 0))
-    connect(m_reply, &QNetworkReply::errorOccurred, this, &Download::onError);
-#else
-    connect(m_reply, static_cast<void (QNetworkReply::*)(QNetworkReply::NetworkError)>(&QNetworkReply::error), this, &Download::onError);
-#endif
-    connect(m_reply, &QNetworkReply::sslErrors, this, &Download::onSslErrors);
-    connect(m_reply, &QNetworkReply::finished, this, &Download::onFinished);
-    if (m_progress) {
-        connect(reply, &QNetworkReply::downloadProgress, this, &Download::onDownloadProgress);
+    if (m_file.size() > m_size)
+        m_file.resize(0);
+    if (QStorageInfo(m_file.fileName()).bytesAvailable() < m_size - m_file.size()) {
+        QTimer::singleShot(0, this, [this]() {
+            giveUp(tr("There isn't enough free space in your Downloads folder. %1 GB are needed.").arg(m_size / 1e9, 0, 'f', 1));
+        });
+        return;
     }
-
-    m_timer.start(15000);
-
-    if (m_reply->bytesAvailable() > 0)
-        onReadyRead();
+    QTimer::singleShot(0, this, &Download::catchUp);
 }
 
-qint64 Download::bytesDownloaded()
+Download::~Download()
 {
-    return m_bytesDownloaded;
+    dropReply();
 }
 
-bool Download::hasCatchedUp()
-{
-    return !m_catchingUp;
-}
-
-void Download::start()
-{
-    if (m_catchingUp) {
-        mDebug() << this->metaObject()->className() << "Will need to precompute the hash of the previously downloaded part";
-        // first precompute the SHA hash of the already downloaded part
-        m_file->open(QIODevice::ReadOnly);
-        m_previousSize = 0;
-
-        QTimer::singleShot(0, this, SLOT(catchUp()));
-    } else if (!m_path.isEmpty()) {
-        mDebug() << this->metaObject()->className() << "Creating a new empty file";
-        m_file->open(QIODevice::WriteOnly);
-    }
-}
-
+// Goes through what an earlier, interrupted download left, for the checksum
 void Download::catchUp()
 {
-    QByteArray buffer = m_file->read(1024 * 1024);
-    m_previousSize += buffer.size();
-    m_hash.addData(buffer);
-    if (m_progress && m_previousSize < m_progress->to())
-        m_progress->setValue(m_previousSize);
-    m_bytesDownloaded = m_previousSize;
-
-    if (!m_file->atEnd()) {
-        QTimer::singleShot(0, this, SLOT(catchUp()));
-    } else {
-        mDebug() << this->metaObject()->className() << "Finished computing the hash of the downloaded part";
-        m_file->close();
-        m_file->open(QIODevice::Append);
-        m_catchingUp = false;
-        auto mirror = DownloadManager::instance()->tryAnotherMirror();
-        if (mirror)
-            handleNewReply(mirror);
+    const QByteArray buffer = m_file.read(4 * 1024 * 1024);
+    if (!buffer.isEmpty()) {
+        m_hash.addData(buffer);
+        m_done += buffer.size();
+        if (m_progress)
+            m_progress->setValue(m_done);
+        QTimer::singleShot(0, this, &Download::catchUp);
+        return;
     }
+    requestNext();
+}
+
+void Download::requestNext()
+{
+    dropReply();
+
+    qint64 start = 0;
+    for (const auto &part : m_parts) {
+        if (m_done < start + part.size) {
+            m_partEnd = start + part.size;
+            m_from = m_done - start;
+            m_reply = m_manager->get(part.url, m_from);
+            // at most 64 MB waiting in memory, in case the network is faster than the drive
+            m_reply->setReadBufferSize(64 * 1024 * 1024);
+            connect(m_reply, &QNetworkReply::readyRead, this, &Download::onReadyRead);
+            connect(m_reply, &QNetworkReply::finished, this, &Download::onFinished);
+            m_timeout.start();
+            mDebug() << this->metaObject()->className() << "Downloading" << part.url << "from" << m_from;
+            return;
+        }
+        start += part.size;
+    }
+
+    m_file.close();
+    mDebug() << this->metaObject()->className() << "Finished";
+    deleteLater();
+    m_receiver->onFileDownloaded(m_file.fileName(), m_hash.result().toHex());
 }
 
 void Download::onReadyRead()
 {
-    if (!m_reply)
+    const int status = m_reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    if (status >= 300) // an error page, onFinished() deals with it
         return;
-    QByteArray buf = m_reply->read(1024 * 64);
-    if (m_reply->error() == QNetworkReply::NoError && buf.size() > 0) {
-        m_bytesDownloaded += buf.size();
-
-        if (m_progress && m_reply->header(QNetworkRequest::ContentLengthHeader).isValid())
-            m_progress->setTo(m_reply->header(QNetworkRequest::ContentLengthHeader).toULongLong() + m_previousSize);
-
-        if (m_progress)
-            m_progress->setValue(m_bytesDownloaded);
-
-        if (m_timer.isActive())
-            m_timer.start(15000);
-
-        if (m_file) {
-            if (m_file->exists() && m_file->isOpen() && m_file->isWritable() && m_file->write(buf) == buf.size()) {
-                m_hash.addData(buf);
-            } else {
-                QStorageInfo storage(m_file->fileName());
-                if (storage.bytesAvailable() < 5L * 1024L * 1024L) // HACK(?): 5MB
-                    m_receiver->onDownloadError(tr("You ran out of space in your Downloads folder."));
-                else
-                    m_receiver->onDownloadError(tr("The download file is not writable."));
-                deleteLater();
-            }
-        } else {
-            m_buf.append(buf);
-        }
-    }
-    if (m_reply->bytesAvailable() > 0) {
-        QTimer::singleShot(0, this, SLOT(onReadyRead()));
-    }
-}
-
-void Download::onError(QNetworkReply::NetworkError code)
-{
-    mWarning() << "Error" << code << "reading from" << m_reply->url() << ":" << m_reply->errorString();
-    if (m_path.isEmpty())
+    if (m_from > 0 && status != 206) {
+        giveUp(tr("The download can't be continued. Delete %1 and try again.").arg(m_file.fileName()));
         return;
-
-    QNetworkReply *reply = manager()->tryAnotherMirror();
-    if (reply)
-        handleNewReply(reply);
-    else
-        m_receiver->onDownloadError(m_reply->errorString());
-}
-
-void Download::onSslErrors(const QList<QSslError> errors)
-{
-    mWarning() << "Error reading from" << m_reply->url() << ":" << m_reply->errorString();
-    for (auto i : errors) {
-        mWarning() << "SSL error" << i.errorString();
     }
-    m_receiver->onDownloadError(m_reply->errorString());
+
+    const QByteArray data = m_reply->readAll();
+    if (data.isEmpty())
+        return;
+    if (m_done + data.size() > m_partEnd) {
+        giveUp(tr("The download is not the expected file. Please try again later."));
+        return;
+    }
+    if (m_file.write(data) != data.size()) {
+        if (QStorageInfo(m_file.fileName()).bytesAvailable() < 5L * 1024L * 1024L)
+            giveUp(tr("You ran out of space in your Downloads folder."));
+        else
+            giveUp(tr("The download file is not writable."));
+        return;
+    }
+    m_hash.addData(data);
+    m_done += data.size();
+    m_failures = 0;
+    m_timeout.start();
+    if (m_progress)
+        m_progress->setValue(m_done);
 }
 
 void Download::onFinished()
 {
-    m_timer.stop();
-    if (m_reply->error() != 0) {
-        mDebug() << this->metaObject()->className() << "An error occurred at the end:" << m_reply->errorString();
-        if (m_file && m_file->size() == 0) {
-            m_file->remove();
-        }
-    } else {
-        while (m_reply->bytesAvailable() > 0) {
-            onReadyRead();
-            qApp->eventDispatcher()->processEvents(QEventLoop::ExcludeSocketNotifiers);
-        }
-        mDebug() << this->metaObject()->className() << "Finished successfully";
-        if (m_file) {
-            m_file->close();
-            m_receiver->onFileDownloaded(m_file->fileName(), m_hash.result().toHex());
-            m_reply->deleteLater();
-            m_reply = nullptr;
-            deleteLater();
-        } else {
-            m_receiver->onStringDownloaded(m_buf);
-            m_reply->deleteLater();
-            m_reply = nullptr;
-            deleteLater();
-        }
-    }
-}
-
-void Download::onDownloadProgress(qint64 bytesReceived, qint64 bytesTotal)
-{
-    Q_UNUSED(bytesReceived);
-    Q_UNUSED(bytesTotal);
-    /*
-    m_bytesDownloaded = m_previousSize + bytesReceived;
-    if (bytesTotal > 0)
-        m_progress->setValue(m_bytesDownloaded, m_previousSize + bytesTotal);
-    else
-        m_progress->setValue(m_bytesDownloaded);
-    m_timer.start(15000);
-    */
-}
-
-void Download::onTimedOut()
-{
-    mWarning() << m_reply->url() << "timed out. Trying another mirror.";
-    m_reply->deleteLater();
-    if (m_path.isEmpty())
+    if (m_reply->error() == QNetworkReply::NoError)
+        onReadyRead();
+    if (!m_reply) // gave up
         return;
-
-    QNetworkReply *reply = manager()->tryAnotherMirror();
-    if (reply)
-        handleNewReply(reply);
+    if (m_reply->error() == QNetworkReply::NoError && m_done == m_partEnd)
+        requestNext();
     else
-        m_receiver->onDownloadError(tr("Connection timed out"));
+        failed(m_reply->error() == QNetworkReply::NoError ? tr("The connection was lost.") : m_reply->errorString());
+}
+
+// A connection that breaks is continued where it stopped
+void Download::failed(const QString &message)
+{
+    const int status = m_reply ? m_reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() : 0;
+    mWarning() << "Download problem at" << m_done << ":" << status << message;
+    dropReply();
+    if (status == 404 || status == 410)
+        giveUp(tr("This download has been replaced by a newer one. Go back and try again."));
+    else if (++m_failures > 5)
+        giveUp(message);
+    else
+        m_retry.start(1000 * m_failures);
+}
+
+void Download::giveUp(const QString &message)
+{
+    mWarning() << "Download failed:" << message;
+    dropReply();
+    m_retry.stop();
+    const bool empty = m_file.isOpen() && m_file.size() == 0;
+    m_file.close();
+    if (empty)
+        m_file.remove();
+    deleteLater();
+    m_receiver->onDownloadError(message);
+}
+
+void Download::dropReply()
+{
+    m_timeout.stop();
+    if (!m_reply)
+        return;
+    m_reply->disconnect(this);
+    m_reply->abort();
+    m_reply->deleteLater();
+    m_reply = nullptr;
 }

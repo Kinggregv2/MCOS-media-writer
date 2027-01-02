@@ -391,6 +391,10 @@ static QString helperPath()
 
 bool Drive::write(ReleaseVariant *data)
 {
+    // a helper that still waits for a download that failed isn't needed any more
+    if (m_process && data->status() != ReleaseVariant::WRITING && data->status() != ReleaseVariant::WRITE_VERIFYING)
+        m_process.reset();
+
     if (m_process) {
         mWarning() << "Cannot start writing while a helper process still exists" << m_process.get();
         return false;
@@ -399,7 +403,7 @@ bool Drive::write(ReleaseVariant *data)
     m_image = data;
     m_image->setErrorString(QString());
     if (data && data->size() > 0 && size() > 0 && data->realSize() > size()) {
-        m_image->setErrorString(tr("This drive is not large enough."));
+        m_image->setErrorString(tr("This drive is too small: %1 needs at least %2 GB.").arg(data->fullName()).arg(data->realSize() / 1e9, 0, 'f', 1));
         return false;
     }
 
@@ -533,15 +537,13 @@ void Drive::onWriteReadyRead()
 
 void Drive::onWriteFinished(int exitCode, QProcess::ExitStatus exitStatus)
 {
-    Q_UNUSED(exitStatus)
-
     if (!m_process) {
         return;
     }
 
-    mDebug() << this->metaObject()->className() << "Helper process finished with exit code" << exitCode;
+    mDebug() << this->metaObject()->className() << "Helper process finished with exit code" << exitCode << exitStatus;
 
-    if (exitCode == 0) {
+    if (exitCode == 0 && exitStatus == QProcess::NormalExit) {
         if (m_image->status() != ReleaseVariant::FINISHED) {
             Notifications::notify(tr("Finished!"), tr("Writing %1 was successful").arg(m_image->fullName()));
             m_image->setStatus(ReleaseVariant::FINISHED);
@@ -553,6 +555,9 @@ void Drive::onWriteFinished(int exitCode, QProcess::ExitStatus exitStatus)
         if (m_image->status() == ReleaseVariant::WRITING) {
             m_image->setErrorString(errorMessage);
             m_image->setStatus(ReleaseVariant::FAILED);
+        } else if (m_image->status() == ReleaseVariant::WRITE_VERIFYING) {
+            m_image->setErrorString(errorMessage);
+            m_image->setStatus(ReleaseVariant::FAILED_VERIFICATION);
         }
     }
 

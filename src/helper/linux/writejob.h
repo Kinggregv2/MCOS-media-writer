@@ -45,6 +45,7 @@ public:
     bool writeCompressed(int fd);
     bool writePlain(int fd);
     bool check(int fd);
+    bool compare(int fd);
 
 public slots:
     void work() override;

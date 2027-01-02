@@ -29,42 +29,38 @@ Page {
     layoutSpacing: units.gridUnit
     text: qsTr("Write Options")
         
+    property QtObject variant: selectedOption != Units.MainSelect.Write && releases.selected && releases.selected.version ? releases.selected.version.variant : null
+    readonly property bool driveTooSmall: variant !== null && drives.selected && drives.selected.size < variant.size
+
     ColumnLayout {
-        id: versionCol
-        visible: selectedOption != Units.MainSelect.Write
+        visible: variant !== null
 
         Heading {
-            text: qsTr("Version")
+            text: releases.selected.name
         }
 
-        QQC2.ComboBox {
-            id: versionCombo
+        QQC2.Label {
             Layout.fillWidth: true
-            model: releases.selected.versions
-            textRole: "name"
-            onCurrentIndexChanged: releases.selected.versionIndex = currentIndex
-            Component.onCompleted: {
-                if (releases.selected.version.status != Units.Status.FINAL && releases.selected.versions.length > 1) {
-                    currentIndex++
-                }
-            }
+            wrapMode: QQC2.Label.Wrap
+            text: variant ? qsTr("Version %1, %2 GB").arg(variant.build).arg((variant.size / 1e9).toFixed(1)) : ""
         }
     }
 
     ColumnLayout {
         id: architectureCol
-        visible: selectedOption != Units.MainSelect.Write
+        visible: variant !== null && releases.selected.version.variants.length > 1
 
         Heading {
-            text: qsTr("Hardware Architecture")
+            text: qsTr("Processor of the computer you install it on")
         }
 
         QQC2.ComboBox {
             id: hwArchCombo
             Layout.fillWidth: true
-            model: releases.selected.version.variants
+            model: releases.selected.version ? releases.selected.version.variants : []
             textRole: "name"
-            onCurrentIndexChanged: releases.selected.version.variantIndex = currentIndex
+            Component.onCompleted: currentIndex = releases.selected.version ? releases.selected.version.variantIndex : 0
+            onActivated: releases.selected.version.variantIndex = currentIndex
         }
     }
 
@@ -137,6 +133,13 @@ Page {
                 value: driveCombo.currentIndex
             }
         }
+
+        QQC2.Label {
+            Layout.fillWidth: true
+            wrapMode: QQC2.Label.Wrap
+            visible: driveTooSmall
+            text: variant ? qsTr("This drive is too small, %1 GB are needed.").arg((variant.size / 1e9).toFixed(1)) : ""
+        }
     }
 
     ColumnLayout {
@@ -153,10 +156,10 @@ Page {
         }
     }
     
-    nextButtonEnabled: selectedOption != Units.MainSelect.Write || releases.localFile.iso !== ""
+    nextButtonEnabled: selectedOption == Units.MainSelect.Write ? releases.localFile.iso !== "" : variant !== null && !driveTooSmall
 
     nextButtonText: {
-        if (selectedOption == Units.MainSelect.Write || downloadManager.isDownloaded(releases.selected.version.variant.url))
+        if (selectedOption == Units.MainSelect.Write || (variant && variant.isDownloaded()))
             return qsTr("Write")
         if (!drives.length)
             return qsTr("Download")
@@ -173,10 +176,9 @@ Page {
     }
 
     onNextButtonClicked: {
-        if (selectedOption != Units.MainSelect.Write)
-            releases.variant.download()
-
         if (!drives.length) {
+            if (selectedOption != Units.MainSelect.Write)
+                releases.variant.download()
             selectedPage = Units.Page.DownloadPage
             return;
         }

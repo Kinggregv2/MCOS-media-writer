@@ -82,7 +82,7 @@ public:
 #else
     bool logging{true};
 #endif
-    QString releasesUrl{"https://raw.githubusercontent.com/Kinggregv2/MCOS/main/releases.json"};
+    QString releasesUrl{"https://github.com/Kinggregv2/MCOS/releases/download/iso"};
     bool noUserAgent{true}; // disables sending the custom Fedora Media Writer user agent header
 };
 

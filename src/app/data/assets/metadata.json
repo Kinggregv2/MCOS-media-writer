@@ -1,14 +1,40 @@
 [
   {
-    "subvariant": "mcos",
+    "subvariant": "debian",
     "category": "product",
-    "name": "MC OS",
-    "summary": "Linux for Minecraft players and gamers, set up and ready to play.",
+    "name": "Debian MCOS",
+    "summary": "The steadiest one. Starts on computers with UEFI (made after about 2012).",
     "icon": "qrc:/logos/mcos",
     "screenshots": [],
     "description": [
       "<p>",
-      "MC OS is a ready-to-use Linux system for Minecraft players and gamers, and for people coming from Windows. Drivers, games, Minecraft and updates are taken care of: one click keeps everything up to date.",
+      "The steadiest one. Starts on computers with UEFI (made after about 2012).",
+      "</p>"
+    ]
+  },
+  {
+    "subvariant": "fedora",
+    "category": "product",
+    "name": "Fedora MCOS",
+    "summary": "The newest versions of everything.",
+    "icon": "qrc:/logos/mcos",
+    "screenshots": [],
+    "description": [
+      "<p>",
+      "The newest versions of everything.",
+      "</p>"
+    ]
+  },
+  {
+    "subvariant": "secure",
+    "category": "product",
+    "name": "Secure MCOS",
+    "summary": "Every program runs in its own box, like on Qubes. Based on Debian.",
+    "icon": "qrc:/logos/mcos",
+    "screenshots": [],
+    "description": [
+      "<p>",
+      "Every program runs in its own box, like on Qubes. Based on Debian.",
       "</p>"
     ]
   }

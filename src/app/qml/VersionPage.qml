@@ -24,60 +24,66 @@ import QtQuick.Layouts
 
 Page {
     id: versionPage
-    property int prevSource: 0
 
-    text: qsTr("Select MC OS Release")
+    text: qsTr("Which MC OS do you want?")
+    layoutSpacing: units.gridUnit
 
-    QQC2.Label {
-        text: qsTr("Select from:")
+    property QQC2.ButtonGroup editions: QQC2.ButtonGroup {}
+
+    // a newer image may have come out while the app was open
+    Component.onCompleted: {
+        if (releases.selected.isLocal) // an .iso file was picked before
+            releases.selectedIndex = 0
+        if (!releases.beingUpdated)
+            releases.fetchReleases()
     }
 
-    QQC2.RadioButton {
-        checked: true
-        text: qsTr("Official Editions")
-        onClicked: changeFilter(Units.Source.Product)
-    }
-
-    QQC2.RadioButton {
-        text: qsTr("Atomic Desktops")
-        onClicked: changeFilter(Units.Source.Emerging)
-    }
-
-    QQC2.RadioButton {
-        text: qsTr("Spins")
-        onClicked: changeFilter(Units.Source.Spins)
-    }
-
-    QQC2.RadioButton {
-        text: qsTr("Labs")
-        onClicked: changeFilter(Units.Source.Labs)
-    }
-
-    QQC2.ComboBox {
-        id: selectFromComboBox
-        Layout.fillWidth: true
-        Layout.topMargin: units.gridUnit / 2
-        textRole: "name"
-        valueRole: "sourceIndex"
+    Repeater {
         model: releases
-        onCurrentValueChanged: updateSelectedIndex()
-    }
 
-    function changeFilter(filter) {
-        releases.filterSource = filter
-        if (releases.filterSource != prevSource) {
-            prevSource = releases.filterSource
-            selectFromComboBox.currentIndex = 0
+        ColumnLayout {
+            id: edition
+            required property var release
+            readonly property bool available: release.state === Units.ReleaseState.Available
+
+            Layout.fillWidth: true
+            spacing: 0
+
+            QQC2.RadioButton {
+                id: radio
+                QQC2.ButtonGroup.group: versionPage.editions
+                enabled: edition.available
+                checked: releases.selectedIndex === edition.release.index
+                font.bold: true
+                text: edition.release.name
+                onClicked: releases.selectedIndex = edition.release.index
+            }
+
+            QQC2.Label {
+                Layout.fillWidth: true
+                Layout.leftMargin: radio.contentItem.leftPadding + radio.leftPadding
+                wrapMode: QQC2.Label.Wrap
+                text: edition.release.summary
+            }
+
+            QQC2.Label {
+                Layout.fillWidth: true
+                Layout.leftMargin: radio.contentItem.leftPadding + radio.leftPadding
+                wrapMode: QQC2.Label.Wrap
+                font.italic: true
+                visible: !edition.available
+                text: {
+                    if (edition.release.state === Units.ReleaseState.Checking)
+                        return qsTr("Checking…")
+                    if (edition.release.state === Units.ReleaseState.Not_Out)
+                        return qsTr("Not out yet")
+                    return qsTr("Can't reach the download. Check your internet connection, this tries again by itself.")
+                }
+            }
         }
     }
 
-    function updateSelectedIndex() {
-        // Guard passing an invalid value we get when resetting
-        // index while changing filter above
-        if (selectFromComboBox.currentValue) {
-            releases.selectedIndex = parseInt(selectFromComboBox.currentValue)
-        }
-    }
+    nextButtonEnabled: releases.selected && releases.selected.state === Units.ReleaseState.Available
 
     onPreviousButtonClicked: selectedPage = Units.Page.MainPage
     onNextButtonClicked: selectedPage = Units.Page.DrivePage

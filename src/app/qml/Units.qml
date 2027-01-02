@@ -44,13 +44,11 @@ QtObject {
         RestorePage
     }
     
-    enum Source {
-        Product,
-        Local,
-        Spins,
-        Labs,
-        Emerging,
-        Other
+    enum ReleaseState {
+        Checking,
+        Available,
+        Not_Out,
+        Unreachable
     }
     
     enum DownloadStatus {

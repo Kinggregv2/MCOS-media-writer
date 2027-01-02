@@ -1,10 +1,12 @@
-# Fedora Media Writer
+# MC OS Media Writer
 
-Fedora Media Writer is a tool that helps users write Fedora images onto USB flash drives. It can automatically download the required image and write it in a `dd`-like fashion using direct device access. Because this overwrites the drive's partition layout, it also provides a **Restore** feature to reformat the drive back to a standard single-partition layout when you are done.
+Puts MC OS on a USB drive. You pick the edition (Debian MCOS, Fedora MCOS or Secure MCOS), it downloads it, writes it to the drive and checks it. Any other image file can be written too.
 
-Fedora Media Writer runs on Linux, Windows, and macOS.
+The editions come from https://github.com/Kinggregv2/MCOS/releases/tag/iso: each has a `EDITION-ARCH.json` there (`debian-x86_64.json`) that lists the version, the checksum and the parts of the image. An edition without one is shown as "Not out yet" and appears by itself once it's there.
 
-![Fedora Media Writer running](/dist/screenshots/linux_main.png)
+To try it with other files: `mcos-mediawriter --releasesUrl http://localhost:8000`, the address that the JSON files are at.
+
+It's based on [Fedora Media Writer](https://github.com/FedoraQt/MediaWriter). The rest of this page is from there.
 
 ## Table of Contents
 

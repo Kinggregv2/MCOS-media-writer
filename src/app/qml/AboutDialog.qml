@@ -59,7 +59,7 @@ ModalDialog {
             QQC2.Label {
                 width: mainColumn.width - units.gridUnit * 2
                 wrapMode: Text.WrapAtWordBoundaryOrAnywhere
-                text: qsTr("Please report bugs or your suggestions on %1").arg("<a href=\"https://github.com/Kinggregv2/MCOS-MediaWriter/issues\"><font color=\"%1\">https://github.com/Kinggregv2/MCOS-MediaWriter/</font></a>").arg(palette.link)
+                text: qsTr("Please report bugs or your suggestions on %1").arg("<a href=\"https://github.com/Kinggregv2/MCOS-media-writer/issues\"><font color=\"%1\">https://github.com/Kinggregv2/MCOS-media-writer/</font></a>").arg(palette.link)
                 textFormat: Text.RichText
                 onLinkActivated: Qt.openUrlExternally(link)
 

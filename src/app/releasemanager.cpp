@@ -26,7 +26,9 @@
 #include <QApplication>
 #include <QtQml>
 
+#include <QJsonArray>
 #include <QJsonDocument>
+#include <QJsonObject>
 
 using namespace Qt::Literals::StringLiterals;
 
@@ -43,12 +45,6 @@ ReleaseManager::ReleaseManager(QObject *parent)
     qmlRegisterUncreatableType<ReleaseArchitecture>("MediaWriter", 1, 0, "Architecture", "");
     qmlRegisterUncreatableType<Progress>("MediaWriter", 1, 0, "Progress", "");
 
-    QFile releases(":/releases.json");
-    if (releases.open(QIODevice::ReadOnly)) {
-        onStringDownloaded(releases.readAll());
-        releases.close();
-    }
-
     connect(this, SIGNAL(selectedChanged()), this, SLOT(variantChangedFilter()));
     QTimer::singleShot(0, this, SLOT(fetchReleases()));
 }
@@ -56,24 +52,7 @@ ReleaseManager::ReleaseManager(QObject *parent)
 bool ReleaseManager::filterAcceptsRow(int source_row, const QModelIndex &source_parent) const
 {
     Q_UNUSED(source_parent)
-    auto r = get(source_row);
-
-    if (r->source() != m_filterSource) {
-        return false;
-    } else {
-        bool containsArch = false;
-        for (auto version : r->versionList()) {
-            for (auto variant : version->variantList()) {
-                if (variant->arch()->index() == m_filterArchitecture) {
-                    containsArch = true;
-                    break;
-                }
-            }
-            if (containsArch)
-                break;
-        }
-        return r->isLocal() || (containsArch && (r->name().contains(m_filterText, Qt::CaseInsensitive) || r->summary().contains(m_filterText, Qt::CaseInsensitive)));
-    }
+    return !get(source_row)->isLocal();
 }
 
 Release *ReleaseManager::get(int index) const
@@ -81,12 +60,49 @@ Release *ReleaseManager::get(int index) const
     return m_sourceModel->get(index);
 }
 
+/*
+ * MC OS's builds publish EDITION-ARCH.json next to the images. An edition that isn't out yet has none,
+ * so it shows up here by itself once there is one.
+ */
 void ReleaseManager::fetchReleases()
 {
-    m_beingUpdated = true;
-    Q_EMIT beingUpdatedChanged();
+    if (m_pending > 0)
+        return;
 
-    DownloadManager::instance()->fetchPageAsync(this, options.releasesUrl);
+    for (int i = 0; i < m_sourceModel->rowCount(); i++) {
+        Release *r = get(i);
+        if (r->isLocal())
+            continue;
+        r->startCheck();
+        for (const QString &arch : {u"x86_64"_s, u"aarch64"_s}) {
+            m_pending++;
+            auto reply = DownloadManager::instance()->get(QUrl(QString("%1/%2-%3.json").arg(options.releasesUrl, r->subvariant(), arch)));
+            // (no answer at all also has to end, otherwise it would say "Checking" forever)
+            QTimer::singleShot(20000, reply, &QNetworkReply::abort);
+            connect(reply, &QNetworkReply::finished, this, [this, r, arch, reply]() {
+                reply->deleteLater();
+                const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+                if (reply->error() == QNetworkReply::NoError) {
+                    if (!r->updateImage(arch, QJsonDocument::fromJson(reply->readAll()).object()))
+                        r->checkFailed();
+                } else if (status != 404) {
+                    mWarning() << "Couldn't check" << reply->url() << ":" << reply->errorString();
+                    r->checkFailed();
+                }
+                r->checkAnswered();
+                if (--m_pending == 0) {
+                    Q_EMIT beingUpdatedChanged();
+                    for (int j = 0; j < m_sourceModel->rowCount(); j++) {
+                        if (get(j)->state() == Release::UNREACHABLE) {
+                            QTimer::singleShot(10000, this, &ReleaseManager::fetchReleases);
+                            break;
+                        }
+                    }
+                }
+            });
+        }
+    }
+    Q_EMIT beingUpdatedChanged();
 }
 
 void ReleaseManager::variantChangedFilter()
@@ -98,63 +114,7 @@ void ReleaseManager::variantChangedFilter()
 
 bool ReleaseManager::beingUpdated() const
 {
-    return m_beingUpdated;
-}
-
-bool ReleaseManager::frontPage() const
-{
-    return m_frontPage;
-}
-
-void ReleaseManager::setFrontPage(bool o)
-{
-    if (m_frontPage != o) {
-        beginFilterChange();
-        m_frontPage = o;
-        Q_EMIT frontPageChanged();
-        endFilterChange();
-    }
-}
-
-QString ReleaseManager::filterText() const
-{
-    return m_filterText;
-}
-
-void ReleaseManager::setFilterText(const QString &o)
-{
-    if (m_filterText != o) {
-        beginFilterChange();
-        m_filterText = o;
-        Q_EMIT filterTextChanged();
-        endFilterChange();
-    }
-}
-
-int ReleaseManager::filterSource() const
-{
-    return m_filterSource;
-}
-
-void ReleaseManager::setFilterSource(int source)
-{
-    if (m_filterSource != source) {
-        beginFilterChange();
-        m_filterSource = source;
-        Q_EMIT filterSourceChanged();
-        Q_EMIT firstSourceChanged();
-        endFilterChange();
-    }
-}
-
-int ReleaseManager::firstSource() const
-{
-    for (int i = 0; i < m_sourceModel->rowCount(); i++) {
-        Release *r = m_sourceModel->get(i);
-        if (r->source() == m_filterSource)
-            return i;
-    }
-    return 0;
+    return m_pending > 0;
 }
 
 void ReleaseManager::selectLocalFile(const QString &path)
@@ -180,73 +140,6 @@ ReleaseVariant *ReleaseManager::localFile() const
     }
 
     return nullptr;
-}
-
-bool ReleaseManager::updateUrl(const QString &release,
-                               int version,
-                               const QString &status,
-                               const QString &type,
-                               const QString &category,
-                               const QDateTime &releaseDate,
-                               const QString &architecture,
-                               const QString &url,
-                               const QString &sha256,
-                               int64_t size)
-{
-    if (!ReleaseArchitecture::isKnown(architecture)) {
-        mDebug() << "Architecture" << architecture << "is not known!";
-        return false;
-    }
-
-    // Prefer exact subvariant match to avoid ambiguity with generic names like "atomic"
-    for (int i = 0; i < m_sourceModel->rowCount(); i++) {
-        Release *r = get(i);
-        if (r->subvariant().toLower() == release || r->subvariant().toLower() == category) {
-            return r->updateUrl(version, status, type, releaseDate, architecture, url, sha256, size);
-        }
-    }
-
-    // Fall back to fuzzy contains match
-    for (int i = 0; i < m_sourceModel->rowCount(); i++) {
-        Release *r = get(i);
-        if (r->name().toLower().contains(release) || r->subvariant().toLower().contains(release)) {
-            // Special case for Sway and Budgie
-            if (release == "sway"_L1 || release == "budgie"_L1 || release == "cosmic"_L1) {
-                if (r->source() == Release::EMERGING && (category != "sericea"_L1 && category != "onyx"_L1 && category != "cosmic-atomic"_L1))
-                    continue;
-            }
-            return r->updateUrl(version, status, type, releaseDate, architecture, url, sha256, size);
-        }
-    }
-    return false;
-}
-
-int ReleaseManager::filterArchitecture() const
-{
-    return m_filterArchitecture;
-}
-
-void ReleaseManager::setFilterArchitecture(int o)
-{
-    if (m_filterArchitecture != o && m_filterArchitecture >= 0 && m_filterArchitecture < ReleaseArchitecture::_ARCHCOUNT) {
-        beginFilterChange();
-        m_filterArchitecture = o;
-        Q_EMIT filterArchitectureChanged();
-        for (int i = 0; i < m_sourceModel->rowCount(); i++) {
-            Release *r = get(i);
-            for (auto v : r->versionList()) {
-                int j = 0;
-                for (auto variant : v->variantList()) {
-                    if (variant->arch()->index() == o) {
-                        v->setSelectedVariantIndex(j);
-                        break;
-                    }
-                    j++;
-                }
-            }
-        }
-        endFilterChange();
-    }
 }
 
 Release *ReleaseManager::selected() const
@@ -279,73 +172,6 @@ ReleaseVariant *ReleaseManager::variant()
         }
     }
     return nullptr;
-}
-
-void ReleaseManager::onStringDownloaded(const QString &text)
-{
-    mDebug() << this->metaObject()->className() << "Received a metadata json";
-
-    QRegularExpression re("(\\d+)\\s?(\\S+)?");
-    auto doc = QJsonDocument::fromJson(text.toUtf8());
-
-    for (auto i : doc.array()) {
-        QJsonObject obj = i.toObject();
-        QString arch = obj["arch"].toString().toLower();
-        QString url = obj["link"].toString();
-        QString category = obj["variant"].toString().toLower();
-        QString release = obj["subvariant"].toString().toLower();
-        QString versionWithStatus = obj["version"].toString().toLower();
-        QString sha256 = obj["sha256"].toString();
-        QString type = url.contains("netinst") ? "netinstall" : "live";
-        QDateTime releaseDate = QDateTime::fromString((obj["releaseDate"].toString()), "yyyy-MM-dd");
-        int64_t size = obj["size"].toString().toLongLong();
-        int version;
-        QString status;
-
-        if (QStringList{"cloud", "cloud_base", "minimal", "docker", "docker_base"}.contains(release))
-            continue;
-
-        // Filter out non-ISO or OSTree boot images
-        if (!url.endsWith("iso") || url.contains("-osb-") || url.contains("-provisioner-"))
-            continue;
-
-        if (release.contains("workstation") && !url.contains("Live") && !url.contains("armhfp"))
-            continue;
-
-        if (!re.match(versionWithStatus).hasMatch())
-            continue;
-
-        if (release.contains("server")) {
-            // we want a DVD for x86 but we don't want it for ARM
-            if (!arch.contains("arm") && !url.contains("dvd"))
-                continue;
-            else if (arch.contains("arm") && url.contains("dvd"))
-                continue;
-        }
-
-        version = re.match(versionWithStatus).captured(1).toInt();
-        status = re.match(versionWithStatus).captured(2);
-
-        mDebug() << this->metaObject()->className() << "Adding" << release << versionWithStatus << arch;
-
-        if (!release.isEmpty() && !url.isEmpty() && !arch.isEmpty())
-            updateUrl(release, version, status, type, category, releaseDate, arch, url, sha256, size);
-    }
-
-    m_beingUpdated = false;
-    Q_EMIT beingUpdatedChanged();
-}
-
-void ReleaseManager::onDownloadError(const QString &message)
-{
-    mWarning() << "Was not able to fetch new releases:" << message << "Retrying in 10 seconds.";
-
-    QTimer::singleShot(10000, this, SLOT(fetchReleases()));
-}
-
-QStringList ReleaseManager::architectures() const
-{
-    return ReleaseArchitecture::listAllDescriptions();
 }
 
 QVariant ReleaseListModel::headerData(int section, Qt::Orientation orientation, int role) const
@@ -408,7 +234,7 @@ ReleaseListModel::ReleaseListModel(ReleaseManager *parent)
         QJsonObject obj = i.toObject();
         QString subvariant = obj["subvariant"].toString();
         QString sourceString = obj["category"].toString();
-        Release::Source source = sourceString == "product" ? Release::PRODUCT : sourceString == "spins" ? Release::SPINS : sourceString == "labs" ? Release::LABS : sourceString == "emerging" ? Release::EMERGING : Release::OTHER;
+        Release::Source source = sourceString == "product" ? Release::PRODUCT : Release::OTHER;
         QString name = obj["name"].toString();
         QString summary = obj["summary"].toString();
         QStringList description;
@@ -439,7 +265,7 @@ ReleaseListModel::ReleaseListModel(ReleaseManager *parent)
 
     ReleaseVersion *customVersion = new ReleaseVersion(custom, 0);
     custom->addVersion(customVersion);
-    customVersion->addVariant(new ReleaseVariant(customVersion, QString(), QString(), 0, ReleaseArchitecture::fromId(ReleaseArchitecture::X86_64)));
+    customVersion->addVariant(new ReleaseVariant(customVersion, ReleaseArchitecture::fromId(ReleaseArchitecture::X86_64)));
 }
 
 ReleaseManager *ReleaseListModel::manager()
@@ -452,23 +278,6 @@ Release *ReleaseListModel::get(int index)
     if (index >= 0 && index < m_releases.count())
         return m_releases[index];
     return nullptr;
-}
-
-QString Release::sourceString()
-{
-    switch (m_source) {
-    case LOCAL:
-    case PRODUCT:
-        return QString();
-    case SPINS:
-        return tr("Fedora Spins");
-    case LABS:
-        return tr("Fedora Labs");
-    case EMERGING:
-        return tr("Fedora Atomic Desktops");
-    default:
-        return tr("Other");
-    }
 }
 
 int Release::index() const
@@ -512,34 +321,68 @@ void Release::setLocalFile(const QString &path)
     Q_EMIT selectedVersionChanged();
 }
 
-bool Release::updateUrl(int version, const QString &status, const QString &type, const QDateTime &releaseDate, const QString &architecture, const QString &url, const QString &sha256, int64_t size)
+// Takes over what EDITION-ARCH.json says; false if it makes no sense
+bool Release::updateImage(const QString &architecture, const QJsonObject &image)
 {
-    int finalVersions = 0;
-    for (auto i : m_versions) {
-        if (i->number() == version)
-            return i->updateUrl(status, type, releaseDate, architecture, url, sha256, size);
-        if (i->status() == ReleaseVersion::FINAL)
-            finalVersions++;
+    const QString file = QFileInfo(image["file"].toString()).fileName();
+    const QString sha256 = image["sha256"].toString().trimmed().toLower();
+    const qint64 size = image["size"].toInteger();
+    QList<DownloadPart> parts;
+    qint64 total = 0;
+    for (const auto &i : image["parts"].toArray()) {
+        const QJsonObject part = i.toObject();
+        parts.append({QUrl(part["url"].toString()), part["size"].toInteger()});
+        total += parts.last().size;
+        if (!parts.last().url.isValid() || parts.last().size <= 0)
+            return false;
     }
-    ReleaseVersion::Status s = status == "alpha" ? ReleaseVersion::ALPHA : status == "beta" ? ReleaseVersion::BETA : ReleaseVersion::FINAL;
-    auto ver = new ReleaseVersion(this, version, s, releaseDate);
-    auto variant = new ReleaseVariant(ver, url, sha256, size, ReleaseArchitecture::fromAbbreviation(architecture));
-    ver->addVariant(variant);
-    addVersion(ver);
-    if (ver->status() == ReleaseVersion::FINAL)
-        finalVersions++;
-    if (finalVersions > 2) {
-        int min = INT32_MAX;
-        ReleaseVersion *oldVer = nullptr;
-        for (auto i : m_versions) {
-            if (i->number() < min) {
-                min = i->number();
-                oldVer = i;
-            }
-        }
-        removeVersion(oldVer);
+    if (file.isEmpty() || sha256.length() != 64 || parts.isEmpty() || total != size) {
+        mWarning() << "Unusable description of" << name() << architecture;
+        return false;
     }
+
+    if (m_versions.isEmpty())
+        addVersion(new ReleaseVersion(this, 0));
+    ReleaseVersion *version = m_versions.first();
+    ReleaseArchitecture *arch = ReleaseArchitecture::fromAbbreviation(architecture);
+    ReleaseVariant *variant = nullptr;
+    for (auto i : version->variantList()) {
+        if (i->arch() == arch)
+            variant = i;
+    }
+    if (!variant) {
+        variant = new ReleaseVariant(version, arch);
+        version->addVariant(variant);
+    }
+    variant->updateImage(image["version"].toString(), file, sha256, size, parts);
     return true;
+}
+
+Release::State Release::state() const
+{
+    if (!m_versions.isEmpty())
+        return AVAILABLE;
+    if (m_checksLeft > 0)
+        return CHECKING;
+    return m_checkFailed ? UNREACHABLE : NOT_OUT;
+}
+
+void Release::startCheck()
+{
+    m_checksLeft = 2;
+    m_checkFailed = false;
+    Q_EMIT stateChanged();
+}
+
+void Release::checkFailed()
+{
+    m_checkFailed = true;
+}
+
+void Release::checkAnswered()
+{
+    m_checksLeft--;
+    Q_EMIT stateChanged();
 }
 
 ReleaseManager *Release::manager()
@@ -700,42 +543,6 @@ const Release *ReleaseVersion::release() const
     return qobject_cast<const Release *>(parent());
 }
 
-bool ReleaseVersion::updateUrl(const QString &status, const QString &type, const QDateTime &releaseDate, const QString &architecture, const QString &url, const QString &sha256, int64_t size)
-{
-    // first determine and eventually update the current alpha/beta/final level of this version
-    Status s = status == "alpha" ? ALPHA : status == "beta" ? BETA : FINAL;
-    if (s <= m_status) {
-        m_status = s;
-        Q_EMIT statusChanged();
-        if (s == FINAL)
-            Q_EMIT release()->prereleaseChanged();
-    } else {
-        // return if it got downgraded in the meantime
-        return false;
-    }
-    // update release date
-    if (m_releaseDate != releaseDate && releaseDate.isValid()) {
-        m_releaseDate = releaseDate;
-        Q_EMIT releaseDateChanged();
-    }
-    // determine what type of release it is
-    ReleaseVariant::Type t = type == "atomic" ? ReleaseVariant::ATOMIC : type == "netinst" || type == "netinstall" ? ReleaseVariant::NETINSTALL : type == "full" ? ReleaseVariant::FULL : ReleaseVariant::LIVE;
-    for (auto i : m_variants) {
-        if (i->arch() == ReleaseArchitecture::fromAbbreviation(architecture) && i->type() == t)
-            return i->updateUrl(url, sha256, size);
-    }
-    // preserve the order from the ReleaseArchitecture::Id enum (to not have ARM first, etc.)
-    // it's actually an array so comparing pointers is fine
-    int order = 0;
-    for (auto i : m_variants) {
-        if (i->type() >= t && i->arch() > ReleaseArchitecture::fromAbbreviation(architecture))
-            break;
-        order++;
-    }
-    m_variants.insert(order, new ReleaseVariant(this, url, sha256, size, ReleaseArchitecture::fromAbbreviation(architecture), t));
-    return true;
-}
-
 int ReleaseVersion::number() const
 {
     return m_number;
@@ -787,10 +594,13 @@ QDateTime ReleaseVersion::releaseDate() const
 
 void ReleaseVersion::addVariant(ReleaseVariant *v)
 {
-    m_variants.append(v);
+    // in the order of ReleaseArchitecture::Id, whichever answer came first
+    int i = 0;
+    while (i < m_variants.count() && m_variants[i]->arch() < v->arch())
+        i++;
+    m_variants.insert(i, v);
     Q_EMIT variantsChanged();
-    if (m_variants.count() == 1)
-        Q_EMIT selectedVariantChanged();
+    Q_EMIT selectedVariantChanged();
 }
 
 QQmlListProperty<ReleaseVariant> ReleaseVersion::variants()
@@ -807,13 +617,9 @@ QList<ReleaseVariant *> ReleaseVersion::variantList() const
     return m_variants;
 }
 
-ReleaseVariant::ReleaseVariant(ReleaseVersion *parent, QString url, QString shaHash, int64_t size, ReleaseArchitecture *arch, ReleaseVariant::Type type)
+ReleaseVariant::ReleaseVariant(ReleaseVersion *parent, ReleaseArchitecture *arch)
     : QObject(parent)
     , m_arch(arch)
-    , m_type(type)
-    , m_url(url)
-    , m_shaHash(shaHash)
-    , m_size(size)
 {
     connect(this, &ReleaseVariant::sizeChanged, this, &ReleaseVariant::realSizeChanged);
 }
@@ -828,27 +634,24 @@ ReleaseVariant::ReleaseVariant(ReleaseVersion *parent, const QString &file, int6
     m_status = READY;
 }
 
-bool ReleaseVariant::updateUrl(const QString &url, const QString &sha256, int64_t size)
+void ReleaseVariant::updateImage(const QString &version, const QString &file, const QString &sha256, qint64 size, const QList<DownloadPart> &parts)
 {
-    bool changed = false;
-    if (!url.isEmpty() && m_url.toUtf8().trimmed() != url.toUtf8().trimmed()) {
-        mWarning() << "Url" << m_url << "changed to" << url;
-        m_url = url;
-        Q_EMIT urlChanged();
-        changed = true;
+    // not under the feet of a download or a drive that's being written
+    if (m_status == DOWNLOADING || m_status == DOWNLOAD_VERIFYING || m_status == WRITING || m_status == WRITE_VERIFYING)
+        return;
+    if (m_shaHash != sha256) {
+        m_iso = QString();
+        m_status = PREPARING;
+        Q_EMIT isoChanged();
+        Q_EMIT statusChanged();
     }
-    if (!sha256.isEmpty() && m_shaHash.trimmed() != sha256.trimmed()) {
-        mWarning() << "SHA256 hash of" << url << "changed from" << m_shaHash << "to" << sha256;
-        m_shaHash = sha256;
-        Q_EMIT shaHashChanged();
-        changed = true;
-    }
-    if (size != 0 && m_size != size) {
-        m_size = size;
-        Q_EMIT sizeChanged();
-        changed = true;
-    }
-    return changed;
+    m_build = version;
+    m_file = file;
+    m_shaHash = sha256;
+    m_size = size;
+    m_parts = parts;
+    Q_EMIT imageChanged();
+    Q_EMIT sizeChanged();
 }
 
 ReleaseVersion *ReleaseVariant::releaseVersion()
@@ -876,21 +679,9 @@ ReleaseArchitecture *ReleaseVariant::arch() const
     return m_arch;
 }
 
-ReleaseVariant::Type ReleaseVariant::type() const
-{
-    return m_type;
-}
-
 QString ReleaseVariant::name() const
 {
-    if (type() == ATOMIC)
-        return m_arch->description() + " - Atomic";
-    else if (type() == FULL)
-        return m_arch->description() + " - Full Image";
-    else if (type() == NETINSTALL)
-        return m_arch->description() + " - Net Install";
-    else
-        return m_arch->description();
+    return m_arch->description();
 }
 
 QString ReleaseVariant::fullName()
@@ -898,12 +689,17 @@ QString ReleaseVariant::fullName()
     if (release()->isLocal())
         return QFileInfo(iso()).fileName();
     else
-        return QString("%1 %2 %3").arg(release()->name()).arg(releaseVersion()->name()).arg(name());
+        return release()->name();
 }
 
-QString ReleaseVariant::url() const
+QString ReleaseVariant::build() const
 {
-    return m_url;
+    return m_build;
+}
+
+bool ReleaseVariant::isDownloaded() const
+{
+    return DownloadManager::instance()->isDownloaded(m_file, m_size);
 }
 
 QString ReleaseVariant::shaHash() const
@@ -970,9 +766,10 @@ void ReleaseVariant::onFileDownloaded(const QString &path, const QString &hash)
     setStatus(DOWNLOAD_VERIFYING);
     m_progress->setValue(0.0, 1.0);
 
-    if (!shaHash().isEmpty() && shaHash() != hash) {
+    if (shaHash() != hash) {
         mWarning() << "Computed SHA256 hash of" << path << " - " << hash << "does not match expected" << shaHash();
-        setErrorString(tr("The downloaded image is corrupted"));
+        QFile::remove(path); // otherwise the next try would continue from it
+        setErrorString(tr("The downloaded image is corrupted. Please try again."));
         setStatus(FAILED_DOWNLOAD);
         return;
     }
@@ -998,6 +795,7 @@ void ReleaseVariant::onFileDownloaded(const QString &path, const QString &hash)
 
         if (finalFilename != path) {
             mDebug() << this->metaObject()->className() << "Renaming from" << path << "to" << finalFilename;
+            QFile::remove(finalFilename); // (an incomplete one)
             if (!QFile::rename(path, finalFilename)) {
                 setErrorString(tr("Unable to rename the temporary file."));
                 setStatus(FAILED_DOWNLOAD);
@@ -1039,14 +837,14 @@ int ReleaseVariant::onMediaCheckAdvanced(long long offset, long long total)
 
 void ReleaseVariant::download()
 {
-    if (url().isEmpty() && !iso().isEmpty()) {
+    if (m_parts.isEmpty() && !iso().isEmpty()) {
         setStatus(READY);
     } else {
         resetStatus();
         setStatus(DOWNLOADING);
         if (m_size)
             progress()->setTo(m_size);
-        QString ret = DownloadManager::instance()->downloadFile(this, url(), DownloadManager::dir(), progress());
+        QString ret = DownloadManager::instance()->downloadFile(this, m_parts, m_file, progress());
         if (!ret.endsWith(".part")) {
             m_temporaryIso = QString();
             m_iso = ret;
@@ -1113,10 +911,10 @@ void ReleaseVariant::setErrorString(const QString &o)
 }
 
 ReleaseArchitecture ReleaseArchitecture::m_all[] = {
-    {{"x86_64"}, QT_TR_NOOP("Intel/AMD 64bit"), QT_TR_NOOP("ISO format image for Intel, AMD and other compatible PCs (64-bit)")},
+    {{"x86_64"}, QT_TR_NOOP("Intel or AMD (almost every PC)"), QT_TR_NOOP("ISO format image for Intel, AMD and other compatible PCs (64-bit)")},
     {{"x86", "i386", "i686"}, QT_TR_NOOP("Intel/AMD 32bit"), QT_TR_NOOP("ISO format image for Intel, AMD and other compatible PCs (32-bit)")},
     {{"armv7hl", "armhfp"}, QT_TR_NOOP("ARM v7"), QT_TR_NOOP("LZMA-compressed raw image for ARM v7-A machines like the Raspberry Pi 2 and 3")},
-    {{"aarch64"}, QT_TR_NOOP("AArch64"), QT_TR_NOOP("LZMA-compressed raw image for AArch64 machines")},
+    {{"aarch64"}, QT_TR_NOOP("ARM (64-bit)"), QT_TR_NOOP("ISO format image for 64-bit ARM computers")},
 };
 
 ReleaseArchitecture::ReleaseArchitecture(const QStringList &abbreviation, const char *description, const char *details)
